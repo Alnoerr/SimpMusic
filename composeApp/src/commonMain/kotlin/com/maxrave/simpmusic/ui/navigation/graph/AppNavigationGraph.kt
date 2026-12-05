@@ -1,5 +1,7 @@
 package com.maxrave.simpmusic.ui.navigation.graph
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -41,7 +43,7 @@ internal inline fun <reified T : Any> NavGraphBuilder.screen(
 ) {
     composable<T> { entry ->
         if (getPlatform() == Platform.Android) {
-            // Predictive back scales the destination. Its background must move with it.
+            // Keep the destination background moving with its content during back gestures.
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 content(entry)
             }
@@ -77,6 +79,19 @@ fun AppNavigationGraph(
         },
         popExitTransition = {
             fadeOut() + slideOutHorizontally { it }
+        },
+        predictivePopEnterTransition = { _ ->
+            slideInHorizontally(
+                animationSpec = tween(300, easing = LinearEasing),
+            ) { -it / 5 }
+        },
+        predictivePopExitTransition = { _ ->
+            slideOutHorizontally(
+                animationSpec = tween(300, easing = LinearEasing),
+            ) { it } + fadeOut(
+                animationSpec = tween(300, easing = LinearEasing),
+                targetAlpha = 0.85f,
+            )
         },
     ) {
         // Bottom bar destinations
