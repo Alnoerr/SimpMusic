@@ -357,21 +357,25 @@ class NowPlayingBottomSheetViewModel(
                             val data = res.data
                             when (res) {
                                 is Resource.Success if (data != null && data.first.isNotEmpty()) -> {
+                                    val current = mediaPlayerHandler.nowPlayingState.value.songEntity
+                                        ?.takeIf { it.videoId == ev.videoId }
+                                        ?.toTrack()
+                                    val tracks = if (current != null) {
+                                        listOf(current) + data.first.filterNot { it.videoId == ev.videoId }
+                                    } else {
+                                        data.first
+                                    }
                                     setQueueData(
                                         QueueData.Data(
-                                            listTracks = data.first,
-                                            firstPlayedTrack = data.first.first(),
+                                            listTracks = tracks,
+                                            firstPlayedTrack = tracks.first(),
                                             playlistId = "RDAMVM${ev.videoId}",
                                             playlistName = ev.name,
                                             playlistType = PlaylistType.RADIO,
                                             continuation = data.second,
                                         ),
                                     )
-                                    loadMediaItem(
-                                        data.first.first(),
-                                        Config.PLAYLIST_CLICK,
-                                        0,
-                                    )
+                                    loadMediaItem(tracks.first(), Config.RADIO_CLICK, 0, preserveCurrent = true)
                                 }
 
                                 else -> {

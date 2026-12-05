@@ -127,12 +127,14 @@ abstract class BaseViewModel :
         anyTrack: T,
         type: String,
         index: Int? = null,
+        preserveCurrent: Boolean = false,
     ) {
         viewModelScope.launch {
             mediaPlayerHandler.loadMediaItem(
                 anyTrack = anyTrack,
                 type = type,
                 index = index,
+                preserveCurrent = preserveCurrent,
             )
         }
     }
