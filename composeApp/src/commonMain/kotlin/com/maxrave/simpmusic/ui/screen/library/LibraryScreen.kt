@@ -1,7 +1,6 @@
 package com.maxrave.simpmusic.ui.screen.library
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,14 +17,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -35,9 +36,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -77,14 +80,12 @@ import com.maxrave.simpmusic.ui.component.LibraryItem
 import com.maxrave.simpmusic.ui.component.LibraryItemState
 import com.maxrave.simpmusic.ui.component.LibraryItemType
 import com.maxrave.simpmusic.ui.component.LibraryTilingBox
-import com.maxrave.simpmusic.ui.component.taste.ShareTasteSheet
-import com.maxrave.simpmusic.ui.component.taste.TasteCard
 import com.maxrave.simpmusic.ui.component.ListenTogetherIconButton
-import com.maxrave.simpmusic.ui.component.RippleIconButton
 import com.maxrave.simpmusic.ui.component.selection.SelectedSongsBottomSheet
 import com.maxrave.simpmusic.ui.component.selection.SongSelectionTopAppBar
 import com.maxrave.simpmusic.ui.component.selection.rememberSongSelectionState
-import com.maxrave.simpmusic.ui.icon.Groups
+import com.maxrave.simpmusic.ui.component.taste.ShareTasteSheet
+import com.maxrave.simpmusic.ui.component.taste.TasteCard
 import com.maxrave.simpmusic.ui.icon.PeopleAlt
 import com.maxrave.simpmusic.ui.icon.SimpIcons
 import com.maxrave.simpmusic.ui.navigation.destination.home.ListenTogetherDestination
@@ -100,12 +101,10 @@ import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import simpmusic.composeapp.generated.resources.Res
-import simpmusic.composeapp.generated.resources.chart
 import simpmusic.composeapp.generated.resources.downloaded_playlists
 import simpmusic.composeapp.generated.resources.favorite_playlists
 import simpmusic.composeapp.generated.resources.favorite_podcasts
@@ -123,7 +122,6 @@ import simpmusic.composeapp.generated.resources.your_library
 import simpmusic.composeapp.generated.resources.your_playlists
 import simpmusic.composeapp.generated.resources.your_youtube_playlists
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     innerPadding: PaddingValues,
@@ -134,10 +132,10 @@ fun LibraryScreen(
 ) {
     val density = LocalDensity.current
 
-    val loggedIn by viewModel.youtubeLoggedIn.collectAsStateWithLifecycle(initialValue = false)
+    val loggedIn by viewModel.youtubeLoggedIn.collectAsStateWithLifecycle(initialValue = null)
     // Wrapped and its recaps are built entirely from playback_event, so the chip follows the same
     // setting the Analytics tab does.
-    val localTrackingEnabled by viewModel.localTrackingEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val localTrackingEnabled by viewModel.localTrackingEnabled.collectAsStateWithLifecycle(initialValue = null)
     val monthlyRecaps by viewModel.monthlyRecaps.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.nowPlayingVideoId.collectAsStateWithLifecycle()
     val youTubePlaylist by viewModel.youTubePlaylist.collectAsStateWithLifecycle()
@@ -157,7 +155,7 @@ fun LibraryScreen(
     }
     val replayMixPreview by viewModel.replayMixPreview.collectAsStateWithLifecycle()
     LaunchedEffect(localTrackingEnabled) {
-        if (localTrackingEnabled) viewModel.refreshReplayMixPreview()
+        if (localTrackingEnabled == true) viewModel.refreshReplayMixPreview()
     }
 
     val selectionState = rememberSongSelectionState()
@@ -184,6 +182,24 @@ fun LibraryScreen(
 
     val chipRowState = rememberScrollState()
     val currentFilter by viewModel.currentScreen.collectAsStateWithLifecycle()
+    val libraryTabs = remember(loggedIn, localTrackingEnabled) {
+        visibleLibraryTabs(loggedIn == true, localTrackingEnabled == true)
+    }
+    val settingsLoaded = loggedIn != null && localTrackingEnabled != null
+    val pagerState = rememberPagerState(
+        initialPage = libraryTabs.indexOf(currentFilter).coerceAtLeast(0),
+        pageCount = { libraryTabs.size },
+    )
+    LaunchedEffect(currentFilter, libraryTabs, settingsLoaded) {
+        synchronizeLibraryPager(
+            currentFilter = currentFilter,
+            tabs = libraryTabs,
+            settingsLoaded = settingsLoaded,
+            settledPages = snapshotFlow { pagerState.settledPage },
+            animateToPage = { pagerState.animateScrollToPage(it) },
+            selectTab = viewModel::setCurrentScreen,
+        )
+    }
     // A chip asked for by a deep link (simpmusic://library?tab=…), applied once and cleared.
     val libraryTabRequest by sharedViewModel.libraryTabRequest.collectAsStateWithLifecycle()
     LaunchedEffect(libraryTabRequest) {
@@ -193,7 +209,8 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(currentFilter) {
+    LaunchedEffect(currentFilter, currentFilter in libraryTabs) {
+        if (currentFilter !in libraryTabs) return@LaunchedEffect
         when (currentFilter) {
             LibraryChipType.YOUTUBE_MUSIC_PLAYLIST -> {
                 if (youTubePlaylist.data.isNullOrEmpty()) {
@@ -201,12 +218,7 @@ fun LibraryScreen(
                 }
             }
 
-            // Mix for you has its own nav tab now. The filter is persisted, so a build upgraded
-            // while it was selected would land here with no chip to match — send it back to the
-            // default. The enum value itself stays so older persisted values still parse.
-            LibraryChipType.YOUTUBE_MIX_FOR_YOU -> {
-                viewModel.setCurrentScreen(LibraryChipType.YOUR_LIBRARY)
-            }
+            LibraryChipType.YOUTUBE_MIX_FOR_YOU -> Unit
 
             LibraryChipType.YOUR_LIBRARY -> {
                 viewModel.getCanvasSong()
@@ -244,11 +256,23 @@ fun LibraryScreen(
     // The floating chip row refracts the page scrolling under it, so the page is the glass source and
     // the row its sibling (nesting the row inside the source is the RuntimeShader feedback loop).
     val chipBackdrop = rememberBackdrop(MaterialTheme.colorScheme.background)
-    Crossfade(
-        modifier = Modifier.then(if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier).hazeSource(hazeState),
-        targetState = currentFilter,
-    ) { filter ->
-        when (filter) {
+    val currentOnScrolling by rememberUpdatedState(onScrolling)
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize().then(if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier).hazeSource(hazeState),
+        key = { libraryTabs[it] },
+        verticalAlignment = Alignment.Top,
+    ) { page ->
+        val isCurrentPage by rememberUpdatedState(page == pagerState.currentPage)
+        var pageOnTop by remember { mutableStateOf(true) }
+        val onPageScrolling: (Boolean) -> Unit = { pageOnTop = it }
+        LaunchedEffect(Unit) {
+            reportLibraryPageScroll(
+                updates = snapshotFlow { isCurrentPage to pageOnTop },
+                onScrolling = { currentOnScrolling(it) },
+            )
+        }
+        when (libraryTabs[page]) {
             LibraryChipType.YOUR_LIBRARY -> {
                 val state = rememberLazyListState()
                 val isScrollingUp by state.isScrollingUp()
@@ -256,9 +280,9 @@ fun LibraryScreen(
                     snapshotFlow { state.firstVisibleItemIndex }
                         .collect {
                             if (it <= 1) {
-                                onScrolling.invoke(true)
+                                onPageScrolling.invoke(true)
                             } else {
-                                onScrolling.invoke(isScrollingUp)
+                                onPageScrolling.invoke(isScrollingUp)
                             }
                         }
                 }
@@ -292,13 +316,13 @@ fun LibraryScreen(
                                 libraryOverview,
                                 cachedPreview,
                                 replayMix = replayMixPreview,
-                                showReplayMix = localTrackingEnabled,
+                                showReplayMix = localTrackingEnabled == true,
                             )
                         }
 
                         // The reading is drawn from playback_event, so the card follows the same
                         // setting the Wrapped chip and the Analytics tab do.
-                        if (localTrackingEnabled) {
+                        if (localTrackingEnabled == true) {
                             item(key = "taste") {
                                 val tasteState by tasteViewModel.uiState.collectAsStateWithLifecycle()
                                 if (tasteState != TasteUiState.Hidden) {
@@ -359,7 +383,7 @@ fun LibraryScreen(
                     innerPadding.copy(top = topAppBarHeight),
                     youTubePlaylist,
                     emptyText = Res.string.no_YouTube_playlists,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getYouTubePlaylist()
                 }
@@ -374,7 +398,7 @@ fun LibraryScreen(
                     navController,
                     innerPadding.copy(top = topAppBarHeight),
                     yourLocalPlaylist,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                     emptyText = Res.string.no_playlists_added,
                     createNewPlaylist = {
                         showAddSheet = true
@@ -390,7 +414,7 @@ fun LibraryScreen(
                     innerPadding.copy(top = topAppBarHeight),
                     favoritePlaylist,
                     emptyText = Res.string.no_favorite_playlists,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getPlaylistFavorite()
                 }
@@ -402,7 +426,7 @@ fun LibraryScreen(
                     innerPadding.copy(top = topAppBarHeight),
                     downloadedPlaylist,
                     emptyText = Res.string.no_playlists_downloaded,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getDownloadedPlaylist()
                 }
@@ -414,7 +438,7 @@ fun LibraryScreen(
                     innerPadding.copy(top = topAppBarHeight),
                     favoritePodcasts,
                     emptyText = Res.string.no_favorite_podcasts,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getFavoritePodcasts()
                 }
@@ -426,7 +450,7 @@ fun LibraryScreen(
                     innerPadding.copy(top = topAppBarHeight),
                     chartPlaylists,
                     emptyText = Res.string.no_charts_found,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getChartPlaylists()
                 }
@@ -437,7 +461,7 @@ fun LibraryScreen(
                     navController = navController,
                     contentPadding = innerPadding.copy(top = topAppBarHeight),
                     recaps = monthlyRecaps,
-                    onScrolling = onScrolling,
+                    onScrolling = onPageScrolling,
                 ) {
                     viewModel.getMonthlyRecaps()
                 }
@@ -534,37 +558,31 @@ fun LibraryScreen(
                     .background(Color.Transparent),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            LibraryChipType.entries.forEach { type ->
-                // Mix for you left this row for a tab of its own.
-                if (type == LibraryChipType.YOUTUBE_MIX_FOR_YOU) {
-                    return@forEach
+            libraryTabs.forEach { type ->
+                val chipRequester = remember(type) { BringIntoViewRequester() }
+                LaunchedEffect(type, currentFilter) {
+                    if (type == currentFilter) chipRequester.bringIntoView()
                 }
-                if (type == LibraryChipType.YOUTUBE_MUSIC_PLAYLIST && !loggedIn) {
-                    return@forEach
-                }
-                // Nothing to recap without the plays — gated exactly as the YouTube chip above
-                // is gated on being logged in.
-                if (type == LibraryChipType.WRAPPED && !localTrackingEnabled) {
-                    return@forEach
-                }
-                Chip(
-                    isAnimated = false,
-                    isSelected = type == currentFilter,
-                    text =
-                        when (type) {
-                            LibraryChipType.YOUR_LIBRARY -> stringResource(Res.string.your_library)
-                            LibraryChipType.YOUTUBE_MUSIC_PLAYLIST -> stringResource(Res.string.your_youtube_playlists)
-                            LibraryChipType.YOUTUBE_MIX_FOR_YOU -> stringResource(Res.string.mix_for_you)
-                            LibraryChipType.LOCAL_PLAYLIST -> stringResource(Res.string.your_playlists)
-                            LibraryChipType.FAVORITE_PLAYLIST -> stringResource(Res.string.favorite_playlists)
-                            LibraryChipType.DOWNLOADED_PLAYLIST -> stringResource(Res.string.downloaded_playlists)
-                            LibraryChipType.FAVORITE_PODCAST -> stringResource(Res.string.favorite_podcasts)
-                            LibraryChipType.CHART -> stringResource(Res.string.simpmusic_charts)
-                            LibraryChipType.WRAPPED -> stringResource(Res.string.wrapped)
-                        },
-                    backdrop = chipBackdrop,
-                ) {
-                    viewModel.setCurrentScreen(type)
+                Box(Modifier.bringIntoViewRequester(chipRequester)) {
+                    Chip(
+                        isAnimated = false,
+                        isSelected = type == currentFilter,
+                        text =
+                            when (type) {
+                                LibraryChipType.YOUR_LIBRARY -> stringResource(Res.string.your_library)
+                                LibraryChipType.YOUTUBE_MUSIC_PLAYLIST -> stringResource(Res.string.your_youtube_playlists)
+                                LibraryChipType.YOUTUBE_MIX_FOR_YOU -> stringResource(Res.string.mix_for_you)
+                                LibraryChipType.LOCAL_PLAYLIST -> stringResource(Res.string.your_playlists)
+                                LibraryChipType.FAVORITE_PLAYLIST -> stringResource(Res.string.favorite_playlists)
+                                LibraryChipType.DOWNLOADED_PLAYLIST -> stringResource(Res.string.downloaded_playlists)
+                                LibraryChipType.FAVORITE_PODCAST -> stringResource(Res.string.favorite_podcasts)
+                                LibraryChipType.CHART -> stringResource(Res.string.simpmusic_charts)
+                                LibraryChipType.WRAPPED -> stringResource(Res.string.wrapped)
+                            },
+                        backdrop = chipBackdrop,
+                    ) {
+                        viewModel.setCurrentScreen(type)
+                    }
                 }
             }
         }
