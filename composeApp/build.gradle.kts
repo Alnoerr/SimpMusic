@@ -46,7 +46,9 @@ kotlin {
     }
     android {
         namespace = "com.maxrave.simpmusic.composeapp"
-        compileSdk = 37
+        compileSdk {
+            version = release(37) { minorApiLevel = 2 }
+        }
         minSdk = 26
         withJava()
         androidResources {
@@ -100,7 +102,7 @@ kotlin {
                 implementation(projects.castEmpty)
             }
 
-            // Login sync QR scanner: CameraX + ZXing, not ML Kit, which F-Droid rejects as proprietary
+            // QR codes and their scanner: CameraX + ZXing, not ML Kit, which F-Droid rejects as proprietary
             implementation(libs.camera.camera2)
             implementation(libs.camera.lifecycle)
             implementation(libs.camera.view)
@@ -197,9 +199,10 @@ kotlin {
             implementation(libs.native.tray)
             implementation(libs.nucleus.core.runtime)
             implementation(projects.mediaJvmUi)
-            // macOS: hand window drags to the Window Server (ui/component/MacWindowDrag.kt)
+            // Native desktop window handling: AppKit drags and Win32 borderless fullscreen.
             implementation(libs.jna)
-            // Login sync QR code
+            implementation(libs.jna.platform)
+            // QR codes
             implementation(libs.zxing.core)
         }
     }
@@ -761,7 +764,7 @@ val mpvBundleAll by tasks.registering {
  */
 val mpvNativesChecksums =
     mapOf(
-        "linux-x64" to "ab9957e812f6b27ef28d24b13d38a00b428a6529c87876c1c80d0427d8251d05",
+        "linux-x64" to "f2f56dc629b2b6f4a7face7361eb749b26416df4ea5fabe0cb50aaf3506745b0",
         "macos-arm64" to "e527daac8f6cc196324ea6f0ce54d119d04450af9795ff2856c1891806c1d5e0",
         "macos-x64" to "95170ea54e1f637fdee148a9efd97993c305a92e233b8478d3764fbecce3eb02",
         "windows-x64" to "256f17cf402c7583b8684d5a7cf585ad1b59695469219671f4887b9d8d272a99",

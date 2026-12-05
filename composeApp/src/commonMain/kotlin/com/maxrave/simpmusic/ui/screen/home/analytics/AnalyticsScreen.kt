@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -46,8 +48,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import com.maxrave.simpmusic.expect.ui.DesktopMiniPlayerClearance
+import com.maxrave.simpmusic.expect.ui.VerticalScrollBar
 import com.maxrave.simpmusic.extension.LeftToRight
 import com.maxrave.simpmusic.ui.icon.ArrowForwardIos
+import com.maxrave.simpmusic.ui.theme.ArtworkShape
 import simpmusic.composeapp.generated.resources.analytics_avg_per_day
 import simpmusic.composeapp.generated.resources.analytics_busiest_day
 import simpmusic.composeapp.generated.resources.analytics_by_decade
@@ -159,6 +164,9 @@ private val CONTENT_INSET = 24.dp
 /** The wider window follows the Apple Music headers, which sit at 32dp. */
 private val LANDSCAPE_GUTTER = 32.dp
 
+/** Below this the two-column body squeezes its charts and mosaics; Material's expanded width starts here. */
+private val TWO_COLUMN_MIN_WIDTH = 840.dp
+
 /** Status-bar inset + `top = 16.dp` + the 48.dp glass buttons + 16.dp of air below them. */
 private val TOP_STRIP = 80.dp
 
@@ -188,11 +196,6 @@ fun AnalyticsScreen(
     // and the banner must be absent, not empty, when the year is too thin to fill a reel.
     val wrappedState by wrappedViewModel.uiState.collectAsStateWithLifecycle()
     val playingTrack by sharedViewModel.nowPlayingState.map { it?.track?.videoId }.collectAsState(null)
-
-    // Which header is used depends on the window's aspect ratio alone, exactly as on Album and
-    // Playlist: a portrait window gets the edge-to-edge artwork header, a landscape one gets the
-    // side-by-side header and a two-column body.
-    val isPortrait = screenSizeInfo.wDP < screenSizeInfo.hDP
 
     var currentItem by remember { mutableStateOf<SongEntity?>(null) }
     var itemBottomSheetShow by remember { mutableStateOf(false) }
@@ -293,13 +296,19 @@ fun AnalyticsScreen(
     // loop that kills the RuntimeShader — see the note in AlbumScreen.
     val headerBackdrop = rememberBackdrop(Color.Black)
 
-    Box(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(pageBackground),
     ) {
+        // A portrait window gets the edge-to-edge artwork header and one column, as on Album and
+        // Playlist. So does a landscape window whose panel is too narrow for two columns, such as
+        // Desktop with the sidebar and Now Playing open beside it.
+        val isPortrait = screenSizeInfo.wDP < screenSizeInfo.hDP || maxWidth < TWO_COLUMN_MIN_WIDTH
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -433,6 +442,10 @@ fun AnalyticsScreen(
 
             item { EndOfPage() }
         }
+        VerticalScrollBar(
+            scrollState = listState,
+            modifier = Modifier.padding(bottom = DesktopMiniPlayerClearance),
+        )
 
         if (selectionState.isActive) {
             SongSelectionTopAppBar(
@@ -793,7 +806,7 @@ private fun LandscapeHeader(
             ArtworkImage(
                 url = topTrack.second.thumbnails,
                 onBitmap = onBitmap,
-                modifier = Modifier.size(LANDSCAPE_ARTWORK).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(LANDSCAPE_ARTWORK).clip(ArtworkShape),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(

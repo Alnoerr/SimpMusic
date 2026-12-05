@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -49,6 +50,8 @@ import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.utils.LocalResource
 import com.maxrave.domain.utils.toArrayListTrack
 import com.maxrave.domain.utils.toTrack
+import com.maxrave.simpmusic.expect.ui.DesktopMiniPlayerClearance
+import com.maxrave.simpmusic.expect.ui.VerticalScrollBar
 import com.maxrave.simpmusic.extension.getStringBlocking
 import com.maxrave.simpmusic.extension.ultraThinBarStyle
 import com.maxrave.simpmusic.ui.component.SearchBarExit
@@ -105,6 +108,8 @@ import simpmusic.composeapp.generated.resources.liked_songs_count
 import simpmusic.composeapp.generated.resources.lower_plays
 import simpmusic.composeapp.generated.resources.most_played
 import simpmusic.composeapp.generated.resources.remove_download
+import simpmusic.composeapp.generated.resources.replay_mix
+import simpmusic.composeapp.generated.resources.replay_mix_subtitle
 import simpmusic.composeapp.generated.resources.search
 import simpmusic.composeapp.generated.resources.seconds
 import simpmusic.composeapp.generated.resources.wrapped
@@ -147,6 +152,8 @@ fun LibraryDynamicPlaylistScreen(
     var tempDownloaded by remember { mutableStateOf(emptyList<SongEntity>()) }
     val cached by viewModel.listCachedSong.collectAsStateWithLifecycle()
     var tempCached by remember { mutableStateOf(emptyList<SongEntity>()) }
+    val replayMix by viewModel.listReplayMixSong.collectAsStateWithLifecycle()
+    var tempReplayMix by remember { mutableStateOf(emptyList<SongEntity>()) }
     val monthlyRecap by viewModel.listMonthlyRecapSong.collectAsStateWithLifecycle()
     var tempMonthlyRecap by remember { mutableStateOf(emptyList<SongEntity>()) }
     val artistLiked by viewModel.listArtistLikedSong.collectAsStateWithLifecycle()
@@ -175,6 +182,10 @@ fun LibraryDynamicPlaylistScreen(
         if (parsed == LibraryDynamicPlaylistType.Cached) {
             viewModel.getCachedSong()
         }
+        // Read on every visit too: the mix changes once a day.
+        if (parsed == LibraryDynamicPlaylistType.ReplayMix) {
+            viewModel.getReplayMixSong()
+        }
         // A top list opened from an older period. This screen gets its own analytics view model,
         // which starts on the latest period, so without this every older period opened as the
         // newest one.
@@ -189,6 +200,7 @@ fun LibraryDynamicPlaylistScreen(
         tempMostPlayed = mostPlayed.filter { it.matches(query) }
         tempDownloaded = downloaded.filter { it.matches(query) }
         tempCached = cached.filter { it.matches(query) }
+        tempReplayMix = replayMix.filter { it.matches(query) }
         tempMonthlyRecap = monthlyRecap.filter { it.matches(query) }
         tempArtistLiked = artistLiked.filter { it.matches(query) }
         tempTopTracks =
@@ -205,7 +217,9 @@ fun LibraryDynamicPlaylistScreen(
                 ?: emptyList()
     }
 
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.hazeSource(hazeState),
         contentPadding = innerPadding,
     ) {
@@ -414,6 +428,14 @@ fun LibraryDynamicPlaylistScreen(
                         }
                     }
 
+                    LibraryDynamicPlaylistType.ReplayMix -> {
+                        if (query.isNotEmpty() && showSearchBar) {
+                            tempReplayMix
+                        } else {
+                            replayMix
+                        }
+                    }
+
                     // Kept as an explicit branch rather than an `else`: the three cases above are
                     // reachable only because the `if` chain around this block has already ruled
                     // out every other object, and an `else` here would silently swallow the next
@@ -463,6 +485,10 @@ fun LibraryDynamicPlaylistScreen(
             EndOfPage()
         }
     }
+    VerticalScrollBar(
+        scrollState = listState,
+        modifier = Modifier.padding(top = innerPadding.calculateTopPadding(), bottom = DesktopMiniPlayerClearance),
+    )
     if (showSelectionSheet) {
         val selectedIds = selectionState.selected.toList()
         val isDownloadedList = LibraryDynamicPlaylistType.toType(type) == LibraryDynamicPlaylistType.Downloaded
@@ -561,6 +587,8 @@ fun LibraryDynamicPlaylistScreen(
                     stringResource(Res.string.album_length, downloaded.size.toString(), "")
                 LibraryDynamicPlaylistType.Cached ->
                     stringResource(Res.string.album_length, cached.size.toString(), "")
+                LibraryDynamicPlaylistType.ReplayMix ->
+                    stringResource(Res.string.replay_mix_subtitle)
                 LibraryDynamicPlaylistType.Followed ->
                     "${followed.size} ${stringResource(Res.string.artists)}"
                 is LibraryDynamicPlaylistType.MonthlyRecap ->
@@ -727,6 +755,10 @@ fun LibraryDynamicPlaylistScreen(
                                     (if (query.isNotEmpty() && showSearchBar) tempMostPlayed else mostPlayed)
                                         .map { it.videoId }
 
+                                LibraryDynamicPlaylistType.ReplayMix ->
+                                    (if (query.isNotEmpty() && showSearchBar) tempReplayMix else replayMix)
+                                        .map { it.videoId }
+
                                 is LibraryDynamicPlaylistType.ArtistLiked ->
                                     (if (query.isNotEmpty() && showSearchBar) tempArtistLiked else artistLiked)
                                         .map { it.videoId }
@@ -793,6 +825,12 @@ sealed class LibraryDynamicPlaylistType {
      * no song cache on disk.
      */
     data object Cached : LibraryDynamicPlaylistType()
+
+    /**
+     * The local Replay Mix: the songs played most in the last week, then the last month, rebuilt
+     * once a day. Plays as a radio that goes on past its list (see `REPLAY_MIX_PLAYLIST_ID`).
+     */
+    data object ReplayMix : LibraryDynamicPlaylistType()
 
     /**
      * The three top lists carry the period they were opened for, so the list on screen is the one
@@ -863,6 +901,7 @@ sealed class LibraryDynamicPlaylistType {
             MostPlayed -> Res.string.most_played
             Downloaded -> Res.string.downloaded
             Cached -> Res.string.cached
+            ReplayMix -> Res.string.replay_mix
             is TopAlbums -> Res.string.your_top_albums
             is TopArtists -> Res.string.your_top_artists
             is TopTracks -> Res.string.your_top_tracks
@@ -934,6 +973,7 @@ sealed class LibraryDynamicPlaylistType {
             MostPlayed -> "most_played"
             Downloaded -> "downloaded"
             Cached -> "cached"
+            ReplayMix -> "replay_mix"
             is TopAlbums -> TOP_ALBUMS + periodSuffix()
             is TopArtists -> TOP_ARTISTS + periodSuffix()
             is TopTracks -> TOP_TRACKS + periodSuffix()
@@ -957,6 +997,7 @@ sealed class LibraryDynamicPlaylistType {
                 "most_played" -> MostPlayed
                 "downloaded" -> Downloaded
                 "cached" -> Cached
+                "replay_mix" -> ReplayMix
                 TOP_ALBUMS -> TopAlbums()
                 TOP_ARTISTS -> TopArtists()
                 TOP_TRACKS -> TopTracks()

@@ -146,7 +146,7 @@ fun CustomTitleBar(
                     hoverColor = windowCloseButtonHover,
                     icon = WindowControlIcon.Close,
                 )
-                
+
                 Spacer(modifier = Modifier.width(8.dp))
 
                 // Minimize button

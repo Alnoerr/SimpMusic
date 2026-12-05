@@ -10,7 +10,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -63,6 +62,7 @@ import com.maxrave.domain.data.model.streams.TimeLine
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.ControlState
 import com.maxrave.simpmusic.extension.LeftToRight
+import com.maxrave.simpmusic.extension.titleMarquee
 import com.maxrave.simpmusic.ui.component.rememberHolderPainter
 import com.maxrave.simpmusic.extension.parseRichSyncWords
 import com.maxrave.simpmusic.ui.component.PlayPauseButton
@@ -75,6 +75,7 @@ import com.maxrave.simpmusic.ui.icon.SkipNext
 import com.maxrave.simpmusic.ui.icon.SkipPrevious
 import com.maxrave.simpmusic.ui.icon.VolumeOff
 import com.maxrave.simpmusic.ui.icon.VolumeUp
+import com.maxrave.simpmusic.ui.theme.ArtworkShape
 import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.NowPlayingScreenData
 import com.maxrave.simpmusic.viewModel.UIEvent
@@ -298,7 +299,7 @@ fun MediumMiniLayout(
                             Modifier
                                 .size(48.dp)
                                 .scale(artworkScale)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(ArtworkShape)
                                 .hoverable(artworkInteractionSource),
                     )
 
@@ -441,7 +442,7 @@ fun MediumMiniLayout(
                                             .fillMaxWidth()
                                             .wrapContentHeight(
                                                 align = Alignment.CenterVertically,
-                                            ).basicMarquee(
+                                            ).titleMarquee(
                                                 iterations = Int.MAX_VALUE,
                                                 animationMode = MarqueeAnimationMode.Immediately,
                                             ).focusable(),
@@ -521,7 +522,7 @@ fun SquareMiniLayout(
                         .weight(1f)
                         .fillMaxWidth(0.85f)
                         .scale(artworkScale)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(ArtworkShape)
                         .hoverable(artworkInteractionSource),
             )
 
@@ -589,7 +590,7 @@ fun SquareMiniLayout(
                                     .padding(horizontal = 8.dp)
                                     .wrapContentHeight(
                                         align = Alignment.CenterVertically,
-                                    ).basicMarquee(
+                                    ).titleMarquee(
                                         iterations = Int.MAX_VALUE,
                                         animationMode = MarqueeAnimationMode.Immediately,
                                     ).focusable(),
@@ -786,7 +787,7 @@ fun ExpandedMiniLayout(
                         Modifier
                             .size(64.dp)
                             .scale(artworkScale)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(ArtworkShape)
                             .hoverable(artworkInteractionSource),
                 )
 
@@ -947,7 +948,7 @@ fun ExpandedMiniLayout(
                                         .fillMaxWidth()
                                         .wrapContentHeight(
                                             align = Alignment.CenterVertically,
-                                        ).basicMarquee(
+                                        ).titleMarquee(
                                             iterations = Int.MAX_VALUE,
                                             animationMode = MarqueeAnimationMode.Immediately,
                                         ).focusable()
