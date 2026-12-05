@@ -119,8 +119,13 @@ import simpmusic.composeapp.generated.resources.live_badge
 import kotlin.math.roundToLong
 import org.koin.compose.koinInject
 
-/** Which body the dock is currently showing. Held by the top-level Apple Music composable. */
-internal enum class AppleMusicView { MAIN, LYRICS, QUEUE }
+/** The user's chosen body, preserved while missing lyrics temporarily show the cover. */
+internal enum class AppleMusicView {
+    MAIN, LYRICS, QUEUE;
+
+    fun withAvailableLyrics(lyricsAvailable: Boolean): AppleMusicView =
+        if (this == LYRICS && !lyricsAvailable) MAIN else this
+}
 
 /**
  * The page gradient's colour at [fraction] of the screen height: the seed barely darkened at the

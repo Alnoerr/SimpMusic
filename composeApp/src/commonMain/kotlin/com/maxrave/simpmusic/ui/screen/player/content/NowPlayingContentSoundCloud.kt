@@ -182,14 +182,9 @@ fun NowPlayingContentSoundCloud(
     val appPrimary = MaterialTheme.colorScheme.primary
     // The Apple Music style's Lyrics page, borrowed without its bottom cluster (owner's call).
     var showLyrics by rememberSaveable { mutableStateOf(false) }
-    // As the Apple Music style does: every track change starts with no lyrics until they arrive, so
-    // only a track that still has none after the wait sends the page back to the card.
-    LaunchedEffect(state.screenData.lyricsData, showLyrics) {
-        if (!showLyrics || state.screenData.lyricsData != null) return@LaunchedEffect
-        delay(SOUNDCLOUD_LYRICS_GRACE_MS)
-        showLyrics = false
-    }
-    Crossfade(targetState = showLyrics, animationSpec = tween(300), label = "soundCloudView") { lyrics ->
+    // Missing or loading lyrics hide the page without clearing the user's choice.
+    val lyricsVisible = showLyrics && state.screenData.lyricsData != null
+    Crossfade(targetState = lyricsVisible, animationSpec = tween(300), label = "soundCloudView") { lyrics ->
         if (lyrics) {
             SoundCloudLyricsPage(state = state, actions = actions, onBack = { showLyrics = false })
         } else {
@@ -1245,7 +1240,4 @@ private const val COMMENT_SHOWN_MS = 4_500L
 private const val SEEK_SETTLE_TIMEOUT_MS = 2_000L
 private const val SEEK_SETTLED_WITHIN_MS = 1_000L
 
-// How long the Lyrics page waits for a track's lyrics before going back to the card (the Apple Music
-// style's wait), and the height of the grabber it draws as that style does.
-private const val SOUNDCLOUD_LYRICS_GRACE_MS = 2_500L
 private val SOUNDCLOUD_GRABBER_HEIGHT = 28.dp
