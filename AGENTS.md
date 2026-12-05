@@ -1257,6 +1257,8 @@ if (getPlatform() == Platform.Android) {
 
 - **Upstream merge into dev-tweaks (2026-12-05)**: retains the fork's LAN sync, Last.fm in FOSS, Windows window persistence, and custom Windows/macOS title bar alongside upstream library sync, fullscreen and packaging fixes. Fullscreen hides the custom strip and preserves the saved floating window bounds. No app build or cross-device verification was performed for this merge.
 
+- **Manual release workflows (2026-12-05, dev-tweaks)**: upstream `maxrave/dev` workflows are preserved with only `workflow_dispatch` triggers. `.github/workflows/release(tweaks).yml` builds FOSS Android arm64 and Windows x64 in parallel, reads `version-name` from the version catalog, and publishes the APK plus the offline Windows installer ZIP to `v<version>-tweaks`. AboutLibraries generation is disabled in both tweaks build jobs: they validate and package the checked-in catalog, and Gradle commands explicitly exclude export. It avoids `clean`, enables Gradle caches, stages only Windows mpv with `-PmpvTarget=windows-x64`, and retains ProGuard optimization, shrinking, obfuscation, signature stripping, and joined short-name JARs. Default local/upstream packaging stays unchanged. CI timings and installation must be verified on a runner; no local app build is required for workflow edits.
+
 ## 🔄 LAN Synchronization Architecture (Milestones 1–4, 2026-11-05)
 
 - `:lansync` is the in-repository Kotlin Multiplatform replacement path for the experimental AnySync transport. It synchronizes favorite songs only and must stay isolated from playback, YouTube like/unlike calls, downloads, and Room schema changes.

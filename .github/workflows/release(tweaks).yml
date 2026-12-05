@@ -1,0 +1,156 @@
+name: Release Android and Windows (tweaks)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-tweaks
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  GRADLE_OPTS: -Dorg.gradle.caching=true
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: version
+        run: |
+          version=$(grep '^version-name *=' gradle/libs.versions.toml | cut -d '"' -f2)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version-tweaks" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Configure FOSS integrations
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+        run: printf 'LASTFM_API_KEY=%s\nLASTFM_SECRET=%s\n' "$LASTFM_API_KEY" "$LASTFM_SECRET" >> local.properties
+      - name: Use committed license catalog (generation disabled)
+        run: node -e 'JSON.parse(require("fs").readFileSync("composeApp/src/commonMain/composeResources/files/aboutlibraries.json", "utf8"))'
+      - name: Build release APK without cleaning caches
+        run: ./gradlew :androidApp:assembleRelease -PisFullBuild=false --build-cache -x :composeApp:exportLibraryDefinitions
+      - name: Sign and verify APK
+        env:
+          SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/simpmusic.jks"' EXIT
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/simpmusic.jks"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mapfile -t apks < <(find androidApp/build/outputs/apk/release -maxdepth 1 -name '*-unsigned.apk')
+          test "${#apks[@]}" -eq 1
+          mkdir -p release-assets
+          "$tools/zipalign" -p 4 "${apks[0]}" "$RUNNER_TEMP/aligned.apk"
+          apk="release-assets/SimpMusic-$VERSION-foss-arm64.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/simpmusic.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: release-assets/*.apk
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Configure FOSS integrations
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+        run: printf 'LASTFM_API_KEY=%s\nLASTFM_SECRET=%s\n' "$LASTFM_API_KEY" "$LASTFM_SECRET" >> local.properties
+      - uses: actions/cache@v4
+        with:
+          path: mpv-natives/windows-x64
+          key: windows-mpv-v1-${{ hashFiles('composeApp/build.gradle.kts') }}
+      - name: Use committed license catalog (generation disabled)
+        run: node -e 'JSON.parse(require("fs").readFileSync("composeApp/src/commonMain/composeResources/files/aboutlibraries.json", "utf8"))'
+      - name: Generate config and stage Windows natives once
+        run: ./gradlew :composeApp:mpvSetupAll :desktopApp:writeConveyorConfig -PmpvTarget=windows-x64 -PisFullBuild=false --build-cache --no-configuration-cache -x :composeApp:exportLibraryDefinitions
+      - uses: hydraulic-software/conveyor/actions/build@v22.0
+        with:
+          command: '-Kapp.machines=windows.amd64 make site'
+          agree_to_license: 1
+          signing_key: ${{ secrets.CONVEYOR_SIGNING_KEY }}
+      - name: Bundle offline Windows installer
+        env:
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          test -s output/simpmusic.crt
+          shopt -s nullglob
+          packages=(output/simpmusic-*.x64.msix)
+          test "${#packages[@]}" -eq 1
+          mkdir -p release-assets
+          zip -q -j "release-assets/SimpMusic-$VERSION-Windows-installer.zip" scripts/windows/install.bat output/simpmusic.crt "${packages[0]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-release'
+          merge-multiple: true
+          path: release-assets
+      - name: Publish both installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$COMMIT" || {
+              echo "::error::This version already belongs to a different commit. Bump version-name before releasing."
+              exit 1
+            }
+          else
+            gh release create "$TAG" --target "$COMMIT" --title "SimpMusic $VERSION (tweaks)" --notes "FOSS Android arm64 APK and Windows x64 offline installer. Extract the Windows ZIP and run install.bat. Packaged with Conveyor: https://hydraulic.dev"
+          fi
+          gh release upload "$TAG" release-assets/*.apk release-assets/*.zip --clobber
