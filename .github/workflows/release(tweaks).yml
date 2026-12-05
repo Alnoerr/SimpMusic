@@ -1,16 +1,31 @@
 name: Release Android and Windows (tweaks)
+
 on:
   workflow_dispatch:
+    inputs:
+      build_android:
+        description: 'Build Android'
+        type: boolean
+        default: true
+      build_windows:
+        description: 'Build Windows'
+        type: boolean
+        default: true
+
 permissions:
   contents: read
+
 concurrency:
   group: release-tweaks
   cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
+
 env:
   GRADLE_OPTS: -Dorg.gradle.caching=true
+
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -27,6 +42,7 @@ jobs:
           echo "tag=v$version-tweaks" >> "$GITHUB_OUTPUT"
 
   android:
+    if: ${{ inputs.build_android }}
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -76,6 +92,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ inputs.build_windows }}
     needs: version
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -127,6 +144,14 @@ jobs:
 
   publish:
     needs: [version, android, windows]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.version.result == 'success' &&
+        (inputs.build_android || inputs.build_windows) &&
+        (!inputs.build_android || needs.android.result == 'success') &&
+        (!inputs.build_windows || needs.windows.result == 'success')
+      }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,7 +161,7 @@ jobs:
           pattern: '*-release'
           merge-multiple: true
           path: release-assets
-      - name: Publish both installers
+      - name: Publish selected installers
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -145,12 +170,21 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
+
+          shopt -s nullglob
+          assets=(release-assets/*.apk release-assets/*.zip)
+          test "${#assets[@]}" -gt 0
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$COMMIT" || {
               echo "::error::This version already belongs to a different commit. Bump version-name before releasing."
               exit 1
             }
           else
-            gh release create "$TAG" --target "$COMMIT" --title "SimpMusic $VERSION (tweaks)" --notes "FOSS Android arm64 APK and Windows x64 offline installer. Extract the Windows ZIP and run install.bat. Packaged with Conveyor: https://hydraulic.dev"
+            gh release create "$TAG" \
+              --target "$COMMIT" \
+              --title "SimpMusic $VERSION (tweaks)" \
+              --notes "FOSS Android arm64 APK and/or Windows x64 offline installer, depending on selected build targets. For Windows, extract the ZIP and run install.bat. Windows packaging powered by Conveyor: https://hydraulic.dev"
           fi
-          gh release upload "$TAG" release-assets/*.apk release-assets/*.zip --clobber
+
+          gh release upload "$TAG" "${assets[@]}" --clobber
