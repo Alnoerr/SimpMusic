@@ -134,6 +134,14 @@ actual fun LiquidGlassAppBottomNavigationBar(
             },
         )
     }
+    // Back navigation changes the destination without a tab click.
+    LaunchedEffect(currentBackStackEntry, showAnalyticsTab, showMixForYouTab) {
+        bottomNavScreens.firstOrNull { screen ->
+            currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        }?.let { selectedIndex = it.ordinal }
+    }
     // A tab can disappear from the bar under the user: tracking gets turned off while Analytics is
     // selected, or the YouTube session ends while Mix for you is. Fall back to Home in both cases so
     // nothing is left highlighted.
@@ -180,17 +188,13 @@ actual fun LiquidGlassAppBottomNavigationBar(
 
     fun selectTab(index: Int) {
         val screen = bottomNavScreens.find { it.ordinal == index } ?: return
-        if (selectedIndex == index) {
-            if (currentBackStackEntry?.destination?.hierarchy?.any {
-                    it.hasRoute(screen.destination::class)
-                } == true
-            ) {
-                reloadDestinationIfNeeded(screen.destination::class)
-            } else {
-                navController.navigate(screen.destination)
-            }
+        if (currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        ) {
+            reloadDestinationIfNeeded(screen.destination::class)
         } else {
-            selectedIndex = index
+            selectedIndex = screen.ordinal
             navController.navigate(screen.destination) {
                 popUpTo(navController.graph.startDestinationId) {
                     saveState = true

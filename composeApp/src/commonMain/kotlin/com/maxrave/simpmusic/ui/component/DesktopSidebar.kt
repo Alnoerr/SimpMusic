@@ -166,6 +166,14 @@ fun DesktopSidebar(
             BottomNavScreen.Search,
         )
     var selectedIndex by rememberSaveable { mutableIntStateOf(BottomNavScreen.Home.ordinal) }
+    // Back navigation changes the destination without a tab click.
+    LaunchedEffect(currentBackStackEntry, showAnalyticsTab, showMixForYouTab) {
+        (navScreens + BottomNavScreen.Library).firstOrNull { screen ->
+            currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        }?.let { selectedIndex = it.ordinal }
+    }
     // A tab can disappear under the user (tracking turned off, YouTube session ended); fall back to
     // Home so nothing is left highlighted.
     LaunchedEffect(showAnalyticsTab, showMixForYouTab) {
@@ -176,12 +184,11 @@ fun DesktopSidebar(
         }
     }
     val selectTab: (BottomNavScreen) -> Unit = { screen ->
-        if (selectedIndex == screen.ordinal) {
-            if (currentBackStackEntry?.destination?.hierarchy?.any { it.hasRoute(screen.destination::class) } == true) {
-                reloadDestinationIfNeeded(screen.destination::class)
-            } else {
-                navController.navigate(screen.destination)
-            }
+        if (currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        ) {
+            reloadDestinationIfNeeded(screen.destination::class)
         } else {
             selectedIndex = screen.ordinal
             navController.navigate(screen.destination) {

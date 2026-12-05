@@ -90,6 +90,14 @@ fun AppBottomNavigationBar(
             },
         )
     }
+    // Back navigation changes the destination without a tab click.
+    LaunchedEffect(currentBackStackEntry, showAnalyticsTab, showMixForYouTab) {
+        bottomNavScreens.firstOrNull { screen ->
+            currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        }?.let { selectedIndex = it.ordinal }
+    }
     // A tab can disappear from the list under the user: tracking gets turned off while Analytics is
     // selected, or the YouTube session ends while Mix for you is. Fall back to Home in both cases so
     // nothing is left highlighted.
@@ -101,15 +109,11 @@ fun AppBottomNavigationBar(
         }
     }
     val selectTab: (BottomNavScreen) -> Unit = { screen ->
-        if (selectedIndex == screen.ordinal) {
-            if (currentBackStackEntry?.destination?.hierarchy?.any {
-                    it.hasRoute(screen.destination::class)
-                } == true
-            ) {
-                reloadDestinationIfNeeded(screen.destination::class)
-            } else {
-                navController.navigate(screen.destination)
-            }
+        if (currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        ) {
+            reloadDestinationIfNeeded(screen.destination::class)
         } else {
             selectedIndex = screen.ordinal
             navController.navigate(screen.destination) {
@@ -421,6 +425,14 @@ fun AppNavigationRail(
             },
         )
     }
+    // Back navigation changes the destination without a tab click.
+    LaunchedEffect(currentBackStackEntry, showAnalyticsTab, showMixForYouTab) {
+        bottomNavScreens.firstOrNull { screen ->
+            currentBackStackEntry?.destination?.hierarchy?.any {
+                it.hasRoute(screen.destination::class)
+            } == true
+        }?.let { selectedIndex = it.ordinal }
+    }
     // A tab can disappear from the list under the user: tracking gets turned off while Analytics is
     // selected, or the YouTube session ends while Mix for you is. Fall back to Home in both cases so
     // nothing is left highlighted.
@@ -460,17 +472,11 @@ fun AppNavigationRail(
                 },
                 selected = selectedIndex == screen.ordinal,
                 onClick = {
-                    if (selectedIndex == screen.ordinal) {
-                        if (currentBackStackEntry?.destination?.hierarchy?.any {
-                                it.hasRoute(screen.destination::class)
-                            } == true
-                        ) {
-                            reloadDestinationIfNeeded(
-                                screen.destination::class,
-                            )
-                        } else {
-                            navController.navigate(screen.destination)
-                        }
+                    if (currentBackStackEntry?.destination?.hierarchy?.any {
+                            it.hasRoute(screen.destination::class)
+                        } == true
+                    ) {
+                        reloadDestinationIfNeeded(screen.destination::class)
                     } else {
                         selectedIndex = screen.ordinal
                         navController.navigate(screen.destination) {
@@ -479,6 +485,9 @@ fun AppNavigationRail(
                             }
                             launchSingleTop = true
                             restoreState = true
+                        }
+                        if (screen == BottomNavScreen.Search) {
+                            reloadDestinationIfNeeded(SearchDestination::class)
                         }
                     }
                 },
