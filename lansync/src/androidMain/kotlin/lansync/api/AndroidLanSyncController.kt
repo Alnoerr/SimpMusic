@@ -17,6 +17,7 @@ import lansync.adapter.FavoritesRepository
 import lansync.adapter.PlaylistsRepository
 import lansync.adapter.RoomFavoritesMusicLibraryAdapter
 import lansync.adapter.RoomPlaylistMusicLibraryAdapter
+import lansync.adapter.SavedAlbumRepository
 import lansync.adapter.SavedPlaylistRepository
 import lansync.discovery.AndroidNsdDiscovery
 import lansync.discovery.DiscoveryState
@@ -41,6 +42,7 @@ class AndroidLanSyncController(
     private val repository: FavoritesRepository,
     private val playlistsRepository: PlaylistsRepository,
     private val savedPlaylistsRepository: SavedPlaylistRepository,
+    private val savedAlbumsRepository: SavedAlbumRepository,
     private val defaultDeviceId: String,
     private val localDisplayName: String,
     private val scope: CoroutineScope,
@@ -199,7 +201,8 @@ class AndroidLanSyncController(
                 songsRepository = repository,
                 stateStore = JsonFilePlaylistStateStore(File(root, "playlist-state.json").absolutePath.toPath()),
                 deviceId = deviceId,
-            savedPlaylistsRepository = savedPlaylistsRepository,
+                savedPlaylistsRepository = savedPlaylistsRepository,
+                savedAlbumsRepository = savedAlbumsRepository,
             ),
         )
         return LanConnectionCoordinator(

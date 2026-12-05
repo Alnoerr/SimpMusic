@@ -24,6 +24,7 @@ class CompositeMusicLibraryAdapter(
         playlists = second.playlists,
         playlistEntries = second.playlistEntries,
         savedPlaylistReferences = second.savedPlaylistReferences,
+        savedAlbumReferences = second.savedAlbumReferences,
         sequence = maxOf(first.sequence, second.sequence),
     )
 }

@@ -8,6 +8,7 @@ import lansync.model.SyncFavorite
 import lansync.model.SyncOperationType
 import lansync.model.SyncPlaylist
 import lansync.model.SyncPlaylistEntry
+import lansync.model.SyncSavedAlbumReference
 import lansync.model.SyncSavedPlaylistReference
 import lansync.model.SyncSong
 
@@ -64,6 +65,18 @@ class SyncMessageCodec(
                     "Saved playlist payload does not match envelope"
                 }
                 LibrarySnapshot(savedPlaylistReferences = listOf(reference))
+            }
+            SyncEntityType.SAVED_ALBUM_REFERENCE -> {
+                require(change.operation == SyncOperationType.UPSERT) {
+                    "Saved album references use explicit saved state, not tombstone operations"
+                }
+                val reference = json.decodeFromString<SyncSavedAlbumReference>(change.payload)
+                require(reference.id == change.entityId && reference.version == change.version) {
+                    "Saved album payload does not match envelope"
+                }
+                require(reference.schemaVersion == 1 && reference.browseId.isNotBlank() &&
+                    reference.id == "ytmusic-album:" + reference.browseId) { "Invalid saved album identity" }
+                LibrarySnapshot(savedAlbumReferences = listOf(reference))
             }
         }
     }
@@ -125,6 +138,21 @@ class SyncMessageCodec(
             version = reference.version,
             operation = SyncOperationType.UPSERT,
             payload = json.encodeToString(SyncSavedPlaylistReference.serializer(), reference),
+        )
+
+    fun encodeSavedAlbumReference(
+        operationId: String,
+        sourceDeviceId: String,
+        reference: SyncSavedAlbumReference,
+    ): SyncChange =
+        SyncChange(
+            operationId = operationId,
+            sourceDeviceId = sourceDeviceId,
+            entityType = SyncEntityType.SAVED_ALBUM_REFERENCE,
+            entityId = reference.id,
+            version = reference.version,
+            operation = SyncOperationType.UPSERT,
+            payload = json.encodeToString(SyncSavedAlbumReference.serializer(), reference),
         )
 
     companion object {

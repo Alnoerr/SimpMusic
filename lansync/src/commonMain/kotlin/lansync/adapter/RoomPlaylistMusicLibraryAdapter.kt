@@ -1,5 +1,6 @@
 package lansync.adapter
 
+import com.maxrave.domain.data.entities.AlbumEntity
 import com.maxrave.domain.data.entities.DownloadState
 import com.maxrave.domain.data.entities.LocalPlaylistEntity
 import com.maxrave.domain.data.entities.PairSongLocalPlaylist
@@ -19,6 +20,7 @@ import lansync.model.LibrarySnapshot
 import lansync.model.LogicalVersion
 import lansync.model.SyncPlaylist
 import lansync.model.SyncPlaylistEntry
+import lansync.model.SyncSavedAlbumReference
 import lansync.model.SyncSavedPlaylistReference
 import lansync.model.SyncSong
 import lansync.model.YOUTUBE_MUSIC_SOURCE
@@ -37,32 +39,41 @@ class RoomPlaylistMusicLibraryAdapter(
     private val stateStore: PlaylistStateStore,
     private val deviceId: String,
     private val savedPlaylistsRepository: SavedPlaylistRepository? = null,
+    private val savedAlbumsRepository: SavedAlbumRepository? = null,
 ) : MusicLibraryAdapter {
     private val mutex = Mutex()
     private val playlists = linkedMapOf<String, PlaylistMapping>()
     private val entries = linkedMapOf<String, PlaylistEntryMapping>()
     private val savedReferences = linkedMapOf<String, SavedPlaylistReferenceMapping>()
+    private val savedAlbums = linkedMapOf<String, SyncSavedAlbumReference>()
     private var logicalClock = 0L
     private var loaded = false
 
-    override suspend fun readSnapshot(): LibrarySnapshot =
-        snapshotFromLibrary(
-            playlistsRepository.readLibrary(),
-            savedPlaylistsRepository?.observePlaylists()?.first().orEmpty(),
-        )
+    override suspend fun readSnapshot(): LibrarySnapshot = mutex.withLock {
+        ensureLoadedLocked()
+        // Read after any remote apply finishes, so an old Room emission cannot become a new local edit.
+        reconcileLocalLocked(playlistsRepository.readLibrary())
+        reconcileSavedLocked(savedPlaylistsRepository?.observePlaylists()?.first().orEmpty())
+        reconcileAlbumsLocked(savedAlbumsRepository?.observeAlbums()?.first().orEmpty())
+        persistLocked()
+        buildSnapshotLocked()
+    }
 
     override fun observeLibrary(): Flow<LibrarySnapshot> {
         val savedFlow = savedPlaylistsRepository
             ?.observePlaylists()
             ?: flowOf(emptyList())
-        return combine(playlistsRepository.observeLibrary(), savedFlow) { _, saved ->
-            snapshotFromLibrary(playlistsRepository.readLibrary(), saved)
+        val albumFlow = savedAlbumsRepository?.observeAlbums() ?: flowOf(emptyList())
+        return combine(playlistsRepository.observeLibrary(), savedFlow, albumFlow) { _, _, _ ->
+            readSnapshot()
         }.distinctUntilChanged()
     }
 
     override suspend fun applyRemoteChanges(snapshot: LibrarySnapshot) {
         mutex.withLock {
             ensureLoadedLocked()
+            // Capture edits made while the engine was waiting on the network before comparing versions.
+            reconcileAlbumsLocked(savedAlbumsRepository?.observeAlbums()?.first().orEmpty())
             snapshot.playlists.forEach { incoming ->
                 logicalClock = maxOf(logicalClock, incoming.version.counter)
                 val current = playlists[incoming.id]
@@ -83,6 +94,12 @@ class RoomPlaylistMusicLibraryAdapter(
                 if (current == null || incoming.version > current.reference.version) {
                     savedReferences[incoming.id] = SavedPlaylistReferenceMapping(incoming.id, incoming)
                 }
+            }
+
+            snapshot.savedAlbumReferences.forEach { incoming ->
+                logicalClock = maxOf(logicalClock, incoming.version.counter)
+                val current = savedAlbums[incoming.id]
+                if (current == null || incoming.version > current.version) savedAlbums[incoming.id] = incoming
             }
 
             val songsById = snapshot.songs.associateBy(SyncSong::id)
@@ -124,18 +141,9 @@ class RoomPlaylistMusicLibraryAdapter(
             }
             remapLocalRowsLocked(playlistsRepository.readLibrary())
             applySavedReferencesLocked()
+            applySavedAlbumsLocked()
             persistLocked()
         }
-    }
-
-    private suspend fun snapshotFromLibrary(
-        library: LocalPlaylistLibrary,
-        savedLibrary: List<PlaylistEntity>,
-    ): LibrarySnapshot = mutex.withLock {
-        ensureLoadedLocked()
-        reconcileLocalLocked(library)
-        reconcileSavedLocked(savedLibrary)
-        buildSnapshotLocked()
     }
 
     private fun reconcileSavedLocked(library: List<PlaylistEntity>) {
@@ -193,10 +201,67 @@ class RoomPlaylistMusicLibraryAdapter(
         }
     }
 
+    private fun reconcileAlbumsLocked(library: List<AlbumEntity>) {
+        library.filter { it.browseId.isNotBlank() }.forEach { album ->
+            val id = "ytmusic-album:" + album.browseId
+            val previous = savedAlbums[id]
+            // Cached, never-liked albums are not favorites to export.
+            if (previous == null && !album.liked) return@forEach
+            val reference = SyncSavedAlbumReference(
+                id = id,
+                browseId = album.browseId,
+                audioPlaylistId = album.audioPlaylistId,
+                title = album.title,
+                description = album.description,
+                thumbnailUrl = album.thumbnails,
+                artistIds = album.artistId,
+                artistNames = album.artistName,
+                year = album.year,
+                type = album.type,
+                duration = album.duration,
+                durationSeconds = album.durationSeconds,
+                trackCount = album.trackCount,
+                saved = album.liked,
+                version = previous?.version ?: LogicalVersion(logicalClock, deviceId),
+            )
+            savedAlbums[id] = if (reference != previous) reference.copy(version = nextVersionLocked()) else reference
+        }
+    }
+
+    private suspend fun applySavedAlbumsLocked() {
+        val repository = savedAlbumsRepository ?: return
+        val local = repository.observeAlbums().first().associateBy(AlbumEntity::browseId)
+        savedAlbums.values.forEach { reference ->
+            val old = local[reference.browseId]
+            if (!reference.saved && old == null) return@forEach
+            val entity = AlbumEntity(
+                browseId = reference.browseId,
+                audioPlaylistId = reference.audioPlaylistId,
+                title = reference.title,
+                description = reference.description,
+                thumbnails = reference.thumbnailUrl,
+                artistId = reference.artistIds,
+                artistName = reference.artistNames,
+                year = reference.year,
+                type = reference.type,
+                duration = reference.duration,
+                durationSeconds = reference.durationSeconds,
+                trackCount = reference.trackCount,
+                tracks = old?.tracks,
+                liked = reference.saved,
+                inLibrary = old?.inLibrary ?: now(),
+                favoriteAt = if (reference.saved) old?.favoriteAt ?: now() else null,
+                downloadedAt = old?.downloadedAt,
+                downloadState = old?.downloadState ?: DownloadState.STATE_NOT_DOWNLOADED,
+            )
+            if (entity != old) repository.insertOrReplace(entity)
+        }
+    }
+
     private fun savedPlaylistSyncId(sourcePlaylistId: String): String =
         "ytmusic-playlist:" + sourcePlaylistId.trim()
 
-    private suspend fun reconcileLocalLocked(library: LocalPlaylistLibrary) {
+    private fun reconcileLocalLocked(library: LocalPlaylistLibrary) {
         val localPlaylists = library.playlists.filter { it.youtubePlaylistId == null }
         val visiblePlaylistIds = localPlaylists.mapTo(mutableSetOf(), LocalPlaylistEntity::id)
         val mappingByLocalId = playlists.values.mapNotNull { mapping ->
@@ -275,7 +340,6 @@ class RoomPlaylistMusicLibraryAdapter(
                 )
             }
         }
-        persistLocked()
     }
 
     private fun remapLocalRowsLocked(library: LocalPlaylistLibrary) {
@@ -326,6 +390,7 @@ class RoomPlaylistMusicLibraryAdapter(
             playlists = playlists.values.map(PlaylistMapping::playlist),
             playlistEntries = entries.values.map(PlaylistEntryMapping::entry),
             savedPlaylistReferences = savedReferences.values.map(SavedPlaylistReferenceMapping::reference),
+            savedAlbumReferences = savedAlbums.values.toList(),
         )
     }
 
@@ -344,6 +409,8 @@ class RoomPlaylistMusicLibraryAdapter(
         state.entries.forEach { entries[it.syncId] = it }
         savedReferences.clear()
         state.savedReferences.forEach { savedReferences[it.syncId] = it }
+        savedAlbums.clear()
+        state.savedAlbums.forEach { savedAlbums[it.id] = it }
         loaded = true
     }
 
@@ -356,6 +423,7 @@ class RoomPlaylistMusicLibraryAdapter(
                 playlists = playlists.values.sortedBy(PlaylistMapping::syncId),
                 entries = entries.values.sortedBy(PlaylistEntryMapping::syncId),
                 savedReferences = savedReferences.values.sortedBy(SavedPlaylistReferenceMapping::syncId),
+                savedAlbums = savedAlbums.values.sortedBy(SyncSavedAlbumReference::id),
             ),
         )
     }

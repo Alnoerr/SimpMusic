@@ -12,7 +12,7 @@ data class DeviceInfo(
 @Serializable
 data class ServerInfo(
     val protocolVersion: Int = LAN_PROTOCOL_VERSION,
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val device: DeviceInfo,
     val certificateFingerprint: String,
     val pairingAvailable: Boolean,
@@ -24,6 +24,7 @@ data class ServerInfo(
         "local_playlists",
         "playlist_entry_ordering",
         "saved_playlist_references",
+        "saved_album_references",
     ),
 )
 

@@ -16,6 +16,7 @@ import lansync.api.MusicLibraryAdapter
 import lansync.discovery.DiscoveredLanHost
 import lansync.discovery.DiscoveryState
 import lansync.discovery.LanHostDiscovery
+import lansync.model.LAN_PROTOCOL_VERSION
 import lansync.model.DeviceInfo
 import lansync.model.LibrarySnapshot
 import lansync.security.DesktopPairingManager
@@ -115,7 +116,7 @@ class LanConnectionCoordinatorTest {
                 DiscoveredLanHost(
                     serviceName = "SimpMusic Sync",
                     deviceId = "desktop",
-                    protocolVersion = 2,
+                    protocolVersion = LAN_PROTOCOL_VERSION,
                     addresses = listOf("127.0.0.1"),
                     port = restartedPort,
                 ),
@@ -128,7 +129,7 @@ class LanConnectionCoordinatorTest {
                 DiscoveredLanHost(
                     serviceName = "SimpMusic Sync renamed",
                     deviceId = "desktop",
-                    protocolVersion = 2,
+                    protocolVersion = LAN_PROTOCOL_VERSION,
                     addresses = listOf("127.0.0.1"),
                     port = restartedPort,
                 ),

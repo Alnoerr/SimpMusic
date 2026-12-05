@@ -85,18 +85,15 @@ class AlbumViewModel(
                             } else {
                                 albumRepository.insertAlbum(data.toAlbumEntity(browseId)).singleOrNull().let {
                                     log("Insert Album $it")
-                                    data.tracks.forEach { track ->
-                                        songRepository
-                                            .insertSong(
-                                                track.toSongEntity().copy(
-                                                    inLibrary = Config.REMOVED_SONG_DATE_TIME,
-                                                ),
-                                            ).singleOrNull()
-                                            ?.let {
-                                                log("Insert Song $it")
-                                            }
-                                    }
                                 }
+                            }
+                            if (localAlbum?.tracks.isNullOrEmpty()) {
+                                albumRepository.cacheAlbumTracks(
+                                    browseId,
+                                    data.tracks.map { track ->
+                                        track.toSongEntity().copy(inLibrary = Config.REMOVED_SONG_DATE_TIME)
+                                    },
+                                )
                             }
                             getAlbumFlow(browseId)
                         } else {

@@ -5,6 +5,8 @@ import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.maxrave.data.db.Converters
 import com.maxrave.data.db.MusicDatabase
+import com.maxrave.domain.data.entities.AlbumEntity
+import com.maxrave.domain.data.entities.DownloadState
 import com.maxrave.domain.data.entities.LocalPlaylistEntity
 import com.maxrave.domain.data.entities.PairSongLocalPlaylist
 import com.maxrave.domain.data.entities.PlaylistEntity
@@ -16,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -26,6 +29,7 @@ import lansync.adapter.LocalPlaylistLibrary
 import lansync.adapter.PlaylistsRepository
 import lansync.adapter.RoomFavoritesMusicLibraryAdapter
 import lansync.adapter.RoomPlaylistMusicLibraryAdapter
+import lansync.adapter.SavedAlbumRepository
 import lansync.adapter.SavedPlaylistRepository
 import lansync.engine.SyncEngine
 import lansync.model.DeviceInfo
@@ -154,6 +158,108 @@ class PlaylistLanSyncHttpsIntegrationTest {
         }
     }
 
+    @Test
+    fun likedAlbumsConvergeAndUpdateAnOpenLibraryThroughHttps() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.hostAlbums.insertOrReplace(album("host"))
+            fixture.clientAlbums.insertOrReplace(album("phone"))
+            val local = album("host").copy(
+                liked = false,
+                tracks = listOf("downloaded-track"),
+                downloadState = DownloadState.STATE_DOWNLOADED,
+            )
+            fixture.clientAlbums.insertOrReplace(local)
+            val port = fixture.start()
+            fixture.hostEngine.start()
+            var clientEngine = fixture.newClientEngine(port)
+            clientEngine.start()
+            awaitCondition {
+                fixture.clientAlbums.get("host")?.liked == true &&
+                    fixture.hostAlbums.get("phone")?.liked == true
+            }
+            assertEquals(local.tracks, fixture.clientAlbums.get("host")?.tracks)
+            assertEquals(local.downloadState, fixture.clientAlbums.get("host")?.downloadState)
+
+            // This collector is already open when the remote unlike arrives.
+            val updates = mutableListOf<List<String>>()
+            val observer = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext()).launch {
+                fixture.clientAlbums.observeLiked().collect { rows -> updates += rows.map { it.browseId } }
+            }
+            awaitCondition { updates.any { "host" in it } }
+            fixture.hostAlbums.setLiked("host", false)
+            awaitCondition { updates.any { "host" !in it } }
+            fixture.clientAlbums.setLiked("host", true)
+            awaitCondition { fixture.hostAlbums.get("host")?.liked == true }
+            observer.cancel()
+
+            clientEngine.stop()
+            fixture.server.stop()
+            fixture.clientAlbums.setLiked("host", false)
+            clientEngine = fixture.newClientEngine(fixture.server.start())
+            clientEngine.start()
+            awaitCondition { fixture.hostAlbums.get("host")?.liked == false }
+            clientEngine.syncNow()
+            assertEquals(setOf("phone"), fixture.clientAlbums.observeLiked().first().map { it.browseId }.toSet())
+            assertEquals(2, fixture.clientAlbums.observeAlbums().first().size)
+            clientEngine.stop()
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun importedAlbumTracksAreCachedWithoutReplacingLocalState() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.clientAdapter.applyRemoteChanges(
+                lansync.model.LibrarySnapshot(
+                    savedAlbumReferences = listOf(
+                        lansync.model.SyncSavedAlbumReference(
+                            id = "ytmusic-album:imported",
+                            browseId = "imported",
+                            audioPlaylistId = "OLAK5uy_imported",
+                            title = "Imported",
+                            saved = true,
+                            version = lansync.model.LogicalVersion(10, "desktop"),
+                        ),
+                    ),
+                ),
+            )
+            val imported = requireNotNull(fixture.clientAlbums.get("imported"))
+            val downloaded = song("cached").copy(liked = true, downloadState = DownloadState.STATE_DOWNLOADED)
+            fixture.clientSongs.insertSong(downloaded)
+            val persistedSong = fixture.clientSongs.getSong("cached")
+            // This is the cache operation used after an online album fetch.
+            fixture.clientAlbums.cacheTracks("imported", listOf(song("cached"), song("new")))
+            val cached = requireNotNull(fixture.clientAlbums.get("imported"))
+            assertEquals(imported.copy(tracks = listOf("cached", "new")), cached)
+            assertEquals(persistedSong, fixture.clientSongs.getSong("cached"))
+            // Read only Room, as the album screen does when the network request fails.
+            cached.tracks.orEmpty().forEach { id ->
+                assertEquals(id, fixture.clientSongs.getSong(id)?.videoId)
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    private fun album(id: String) = AlbumEntity(
+        browseId = id,
+        audioPlaylistId = "OLAK5uy_$id",
+        title = "Album $id",
+        artistName = listOf("Artist"),
+        description = "Album reference",
+        duration = "1:00",
+        durationSeconds = 60,
+        trackCount = 1,
+        thumbnails = "cover",
+        type = "Album",
+        year = "2026",
+        liked = true,
+        downloadedAt = null,
+    )
+
     private suspend fun awaitCondition(condition: suspend () -> Boolean) {
         withTimeout(20_000) {
             while (!condition()) delay(50)
@@ -175,8 +281,10 @@ class PlaylistLanSyncHttpsIntegrationTest {
         val clientPlaylists = DaoPlaylistsRepository(clientDb.getDatabaseDao())
         val hostSavedPlaylists = DaoSavedPlaylistRepository(hostDb.getDatabaseDao())
         val clientSavedPlaylists = DaoSavedPlaylistRepository(clientDb.getDatabaseDao())
-        val hostAdapter = composite(hostSongs, hostPlaylists, hostSavedPlaylists, "desktop")
-        val clientAdapter = composite(clientSongs, clientPlaylists, clientSavedPlaylists, "phone")
+        val hostAlbums = DaoSavedAlbumRepository(hostDb.getDatabaseDao())
+        val clientAlbums = DaoSavedAlbumRepository(clientDb.getDatabaseDao())
+        val hostAdapter = composite(hostSongs, hostPlaylists, hostSavedPlaylists, "desktop", hostAlbums)
+        val clientAdapter = composite(clientSongs, clientPlaylists, clientSavedPlaylists, "phone", clientAlbums)
         private val hostLog = JsonFileHostChangeLog(root.resolve("host-log.json").toString().toPath())
         private val host = LanSyncHost(
             hostAdapter,
@@ -247,6 +355,7 @@ class PlaylistLanSyncHttpsIntegrationTest {
             playlists: PlaylistsRepository,
             saved: SavedPlaylistRepository,
             deviceId: String,
+            albums: SavedAlbumRepository,
         ) = CompositeMusicLibraryAdapter(
             RoomFavoritesMusicLibraryAdapter(songs, InMemoryFavoriteStateStore(), deviceId),
             RoomPlaylistMusicLibraryAdapter(
@@ -255,6 +364,7 @@ class PlaylistLanSyncHttpsIntegrationTest {
                 InMemoryPlaylistStateStore(),
                 deviceId,
                 saved,
+                albums,
             ),
         )
 
@@ -277,6 +387,15 @@ class PlaylistLanSyncHttpsIntegrationTest {
         override suspend fun applyLocalLikeStatus(videoId: String, liked: Boolean) {
             dao.updateLiked(if (liked) 1 else 0, videoId)
         }
+    }
+
+    private class DaoSavedAlbumRepository(private val dao: DatabaseDao) : SavedAlbumRepository {
+        override fun observeAlbums() = dao.observeAlbumsForSync()
+        override suspend fun insertOrReplace(album: AlbumEntity) = dao.insertOrReplaceAlbumForSync(album)
+        suspend fun cacheTracks(id: String, songs: List<SongEntity>) = dao.cacheAlbumTracks(id, songs)
+        fun observeLiked() = dao.observeLikedAlbums()
+        suspend fun get(id: String) = dao.getAlbum(id)
+        suspend fun setLiked(id: String, liked: Boolean) = dao.updateAlbumLiked(if (liked) 1 else 0, id)
     }
 
     private class DaoSavedPlaylistRepository(

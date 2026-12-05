@@ -4,6 +4,7 @@ import lansync.model.LibrarySnapshot
 import lansync.model.SyncFavorite
 import lansync.model.SyncPlaylist
 import lansync.model.SyncPlaylistEntry
+import lansync.model.SyncSavedAlbumReference
 import lansync.model.SyncSavedPlaylistReference
 import lansync.model.SyncSong
 import lansync.transport.SyncMessageCodec
@@ -45,6 +46,17 @@ class ChangeTracker(
         ).forEach { reference ->
             changes += codec.encodeSavedPlaylistReference(
                 operationId("saved_playlist_reference", reference.id, reference.version.counter, reference.version.deviceId),
+                deviceId,
+                reference,
+            )
+        }
+        diffRecords(
+            before.savedAlbumReferences,
+            after.savedAlbumReferences,
+            SyncSavedAlbumReference::id,
+        ).forEach { reference ->
+            changes += codec.encodeSavedAlbumReference(
+                operationId("saved_album_reference", reference.id, reference.version.counter, reference.version.deviceId),
                 deviceId,
                 reference,
             )

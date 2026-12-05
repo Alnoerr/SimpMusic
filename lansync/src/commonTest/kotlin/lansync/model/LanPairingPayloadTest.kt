@@ -40,5 +40,6 @@ class LanPairingPayloadTest {
         )
 
         assertFailsWith<IllegalArgumentException> { payload.requireUsable(100) }
+        assertFailsWith<IllegalArgumentException> { payload.copy(protocolVersion = 2).requireUsable(0) }
     }
 }

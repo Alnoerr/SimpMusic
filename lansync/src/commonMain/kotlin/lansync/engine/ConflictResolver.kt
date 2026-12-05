@@ -4,6 +4,7 @@ import lansync.model.LibrarySnapshot
 import lansync.model.SyncFavorite
 import lansync.model.SyncPlaylist
 import lansync.model.SyncPlaylistEntry
+import lansync.model.SyncSavedAlbumReference
 import lansync.model.SyncSavedPlaylistReference
 import lansync.model.SyncSong
 
@@ -34,6 +35,12 @@ object ConflictResolver {
                 remote.savedPlaylistReferences,
                 SyncSavedPlaylistReference::id,
                 SyncSavedPlaylistReference::version,
+            ),
+            savedAlbumReferences = mergeVersioned(
+                local.savedAlbumReferences,
+                remote.savedAlbumReferences,
+                SyncSavedAlbumReference::id,
+                SyncSavedAlbumReference::version,
             ),
             sequence = maxOf(local.sequence, remote.sequence),
         )

@@ -2,7 +2,7 @@ package lansync.model
 
 import kotlinx.serialization.Serializable
 
-const val LAN_PROTOCOL_VERSION = 2
+const val LAN_PROTOCOL_VERSION = 3
 const val YOUTUBE_MUSIC_SOURCE = "ytmusic"
 
 @Serializable
@@ -89,12 +89,33 @@ data class SyncSavedPlaylistReference(
 )
 
 @Serializable
+data class SyncSavedAlbumReference(
+    val id: String,
+    val browseId: String,
+    val audioPlaylistId: String,
+    val title: String,
+    val description: String = "",
+    val thumbnailUrl: String? = null,
+    val artistIds: List<String?>? = null,
+    val artistNames: List<String>? = null,
+    val year: String? = null,
+    val type: String = "",
+    val duration: String? = null,
+    val durationSeconds: Int = 0,
+    val trackCount: Int = 0,
+    val saved: Boolean,
+    val version: LogicalVersion,
+    val schemaVersion: Int = 1,
+)
+
+@Serializable
 data class LibrarySnapshot(
     val songs: List<SyncSong> = emptyList(),
     val favorites: List<SyncFavorite> = emptyList(),
     val playlists: List<SyncPlaylist> = emptyList(),
     val playlistEntries: List<SyncPlaylistEntry> = emptyList(),
     val savedPlaylistReferences: List<SyncSavedPlaylistReference> = emptyList(),
+    val savedAlbumReferences: List<SyncSavedAlbumReference> = emptyList(),
     val sequence: Long = 0,
 )
 
@@ -105,6 +126,7 @@ enum class SyncEntityType {
     PLAYLIST,
     PLAYLIST_ENTRY,
     SAVED_PLAYLIST_REFERENCE,
+    SAVED_ALBUM_REFERENCE,
 }
 
 @Serializable

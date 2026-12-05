@@ -31,11 +31,13 @@ import com.maxrave.simpmusic.ui.screen.home.analytics.monthFullNameResource
 import com.maxrave.simpmusic.ui.screen.library.LibraryDynamicPlaylistType
 import com.maxrave.simpmusic.viewModel.base.BaseViewModel
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -252,42 +254,50 @@ class LibraryViewModel(
 
     fun getYouTubeLoggedIn(): Boolean = runBlocking { dataStoreManager.loggedIn.first() } == DataStoreManager.TRUE
 
+    private var favoritePlaylistJob: Job? = null
+
     fun getPlaylistFavorite() {
-        viewModelScope.launch {
-            albumRepository.getLikedAlbums().collect { album ->
-                val temp: MutableList<PlaylistType> = mutableListOf()
-                temp.addAll(album)
-                playlistRepository.getLikedPlaylists().collect { playlist ->
-                    temp.addAll(playlist)
-                    val sortedList =
-                        temp.sortedWith<PlaylistType>(
-                            Comparator { p0, p1 ->
-                                val timeP0: LocalDateTime? =
-                                    when (p0) {
-                                        is AlbumEntity -> p0.favoriteAt ?: p0.inLibrary
-                                        is PlaylistEntity -> p0.favoriteAt ?: p0.inLibrary
-                                        else -> null
-                                    }
-                                val timeP1: LocalDateTime? =
-                                    when (p1) {
-                                        is AlbumEntity -> p1.favoriteAt ?: p1.inLibrary
-                                        is PlaylistEntity -> p1.favoriteAt ?: p1.inLibrary
-                                        else -> null
-                                    }
-                                if (timeP0 == null || timeP1 == null) {
-                                    return@Comparator if (timeP0 == null && timeP1 == null) {
-                                        0
-                                    } else if (timeP0 == null) {
-                                        -1
-                                    } else {
-                                        1
-                                    }
-                                }
-                                timeP0.compareTo(timeP1) // Sort in descending order by inLibrary time
-                            },
-                        )
-                    _favoritePlaylist.value = LocalResource.Success(sortedList)
+        favoritePlaylistJob?.cancel()
+        favoritePlaylistJob = viewModelScope.launch {
+            combine(
+                albumRepository.getLikedAlbums(),
+                playlistRepository.getLikedPlaylists(),
+            ) { albums, playlists ->
+                val temp = buildList<PlaylistType> {
+                    addAll(albums)
+                    addAll(playlists)
                 }
+                val sortedList =
+                    temp.sortedWith<PlaylistType>(
+                        Comparator { p0, p1 ->
+                            val timeP0: LocalDateTime? =
+                                when (p0) {
+                                    is AlbumEntity -> p0.favoriteAt ?: p0.inLibrary
+                                    is PlaylistEntity -> p0.favoriteAt ?: p0.inLibrary
+                                    else -> null
+                                }
+                            val timeP1: LocalDateTime? =
+                                when (p1) {
+                                    is AlbumEntity -> p1.favoriteAt ?: p1.inLibrary
+                                    is PlaylistEntity -> p1.favoriteAt ?: p1.inLibrary
+                                    else -> null
+                                }
+                            if (timeP0 == null || timeP1 == null) {
+                                return@Comparator if (timeP0 == null && timeP1 == null) {
+                                    0
+                                } else if (timeP0 == null) {
+                                    -1
+                                } else {
+                                    1
+                                }
+                            }
+                            timeP0.compareTo(timeP1) // Sort in descending order by inLibrary time
+                        },
+                    )
+
+                sortedList
+            }.collect { items ->
+                _favoritePlaylist.value = LocalResource.Success(items)
             }
         }
     }

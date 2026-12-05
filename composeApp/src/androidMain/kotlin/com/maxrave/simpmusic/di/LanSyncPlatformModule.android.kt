@@ -11,6 +11,8 @@ import lansync.adapter.FavoritesRepository
 import lansync.adapter.LocalPlaylistRepositoryAdapter
 import lansync.adapter.PlaylistsRepository
 import lansync.adapter.PlaylistRepositorySavedPlaylistAdapter
+import lansync.adapter.AlbumRepositorySavedAlbumAdapter
+import lansync.adapter.SavedAlbumRepository
 import lansync.adapter.SavedPlaylistRepository
 import lansync.adapter.SongRepositoryFavoritesRepository
 import lansync.api.AndroidLanSyncController
@@ -22,6 +24,7 @@ actual fun lanSyncPlatformModule(): Module = module {
     single<FavoritesRepository> { SongRepositoryFavoritesRepository(get()) }
     single<PlaylistsRepository> { LocalPlaylistRepositoryAdapter(get()) }
     single<SavedPlaylistRepository> { PlaylistRepositorySavedPlaylistAdapter(get()) }
+    single<SavedAlbumRepository> { AlbumRepositorySavedAlbumAdapter(get()) }
     single<LanSyncController> {
         val context = get<Context>()
         val deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
@@ -32,6 +35,7 @@ actual fun lanSyncPlatformModule(): Module = module {
             repository = get(),
             playlistsRepository = get(),
             savedPlaylistsRepository = get(),
+            savedAlbumsRepository = get(),
             defaultDeviceId = deviceId,
             localDisplayName = Build.MODEL.takeIf(String::isNotBlank) ?: "Android",
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),

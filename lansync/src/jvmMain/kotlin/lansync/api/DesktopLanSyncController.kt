@@ -19,6 +19,7 @@ import lansync.adapter.FavoritesRepository
 import lansync.adapter.PlaylistsRepository
 import lansync.adapter.RoomFavoritesMusicLibraryAdapter
 import lansync.adapter.RoomPlaylistMusicLibraryAdapter
+import lansync.adapter.SavedAlbumRepository
 import lansync.adapter.SavedPlaylistRepository
 import lansync.discovery.JmDnsAdvertiser
 import lansync.discovery.usableLanAddresses
@@ -49,6 +50,7 @@ class DesktopLanSyncController(
     private val repository: FavoritesRepository,
     private val playlistsRepository: PlaylistsRepository,
     private val savedPlaylistsRepository: SavedPlaylistRepository,
+    private val savedAlbumsRepository: SavedAlbumRepository,
     private val defaultDeviceId: String,
     private val localDisplayName: String,
     private val scope: CoroutineScope,
@@ -176,7 +178,8 @@ class DesktopLanSyncController(
                 songsRepository = repository,
                 stateStore = JsonFilePlaylistStateStore(directory.resolve("playlist-state.json").toString().toPath()),
                 deviceId = deviceId,
-            savedPlaylistsRepository = savedPlaylistsRepository,
+                savedPlaylistsRepository = savedPlaylistsRepository,
+                savedAlbumsRepository = savedAlbumsRepository,
             ),
         )
         val host = LanSyncHost(

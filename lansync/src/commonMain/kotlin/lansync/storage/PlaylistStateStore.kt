@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import lansync.model.SyncSavedAlbumReference
 import lansync.model.SyncPlaylist
 import lansync.model.SyncPlaylistEntry
 import lansync.model.SyncSavedPlaylistReference
@@ -37,6 +38,7 @@ data class PlaylistState(
     val playlists: List<PlaylistMapping> = emptyList(),
     val entries: List<PlaylistEntryMapping> = emptyList(),
     val savedReferences: List<SavedPlaylistReferenceMapping> = emptyList(),
+    val savedAlbums: List<SyncSavedAlbumReference> = emptyList(),
 )
 
 interface PlaylistStateStore {
