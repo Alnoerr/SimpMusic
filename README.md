@@ -241,10 +241,10 @@ Every Android release comes in two builds, `SimpMusic-full-*.apk` and `SimpMusic
 | Usage statistics | Sentry, can be turned off in Settings › About us | None |  
 | Google Cast | Yes | No (no Google Play Services) |  
 | Wear OS app | Yes | No |  
-| Last.fm scrobbling | Yes | No |  
+| Last.fm scrobbling | Yes | Yes, when built with Last.fm API credentials |
 | Discord Rich Presence | Log in on Discord's own page | Log in with your Discord account token |  
   
-Last.fm and the Discord login need the app's own API keys, which only the official Full build carries. The FOSS build has no keys, no Google Play Services and no tracking. If you want neither crash reports nor usage statistics, use the FOSS version.  
+Last.fm scrobbling needs the app's Last.fm API key and secret. Full builds carry these keys; a FOSS build can include the real integration when its builder supplies them, otherwise the Last.fm setting stays hidden. Discord login still needs the app's Discord application ID. The FOSS build has no Google Play Services and no usage tracking. If you want neither crash reports nor usage statistics, use the FOSS version.
    
 ## iOS app  
 - Download `SimpMusic-*-unsigned.ipa` from [Releases](https://github.com/maxrave-dev/SimpMusic/releases). Requires iOS 16 or newer.  

@@ -21,9 +21,8 @@ package org.simpmusic.lastfm
 
 import com.maxrave.logger.Logger
 
-// NON-LASTFM build: direct scrobbling is not available in this build flavour, because a FOSS build
-// ships no API secret. Every declaration mirrors the real module so callers never need to branch on
-// build flavour — `isLastfmAvailable()` returning false is what hides the feature in the UI.
+// Legacy no-op implementation retained for API compatibility. App build variants use `:lastfm`;
+// this stub is not selected by current builds.
 
 data class LastfmSession(
     val username: String,

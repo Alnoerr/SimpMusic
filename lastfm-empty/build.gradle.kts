@@ -34,7 +34,7 @@ kotlin {
         commonMain {
             dependencies {
                 implementation(libs.kotlin.stdlib)
-                // Logger only — no Ktor, no okio, no API key. A FOSS build carries no Last.fm code.
+                // Logger only — no Ktor, no okio or API key. Legacy stub; app builds use :lastfm.
                 implementation(projects.common)
             }
         }

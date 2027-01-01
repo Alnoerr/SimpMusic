@@ -135,14 +135,8 @@ kotlin {
             implementation(projects.data)
             implementation(projects.lansync)
 
-            // Last.fm (gated: real scrobbler for full builds, no-op stub for FOSS builds).
-            // `api` rather than `implementation` so :androidApp can hand it the credentials from
-            // BuildKonfig at startup, the same way it does for Sentry.
-            if (isFullBuild) {
-                api(projects.lastfm)
-            } else {
-                api(projects.lastfmEmpty)
-            }
+            // `api` so each platform app can configure the real Last.fm client at startup.
+            api(projects.lastfm)
             // `api` for the same reason: :androidApp hands it the Discord application id at startup.
             api(projects.discord)
             // ListenBrainz: Settings checks a pasted token before saving it.

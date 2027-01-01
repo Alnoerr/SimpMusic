@@ -120,7 +120,7 @@ import simpmusic.composeapp.generated.resources.teal_status_info
 import simpmusic.composeapp.generated.resources.user_token
 
 /**
- * Scrobbling, one page for every service that keeps what you play: Last.fm (Full builds with a key),
+ * Scrobbling, one page for every service that keeps what you play: Last.fm (when API keys are configured),
  * ListenBrainz or a server that speaks its API, Libre.fm and teal.fm. Settings keeps one row for it,
  * the way it does for Media quality. The Last.fm and ListenBrainz groups moved here unchanged.
  */
@@ -179,8 +179,7 @@ fun ScrobblingScreen(
                         },
                 )
             }
-            // Hidden entirely when the build carries no Last.fm credentials — a FOSS build, or a full
-            // build whose local.properties has no key.
+            // Hidden when this build was not configured with Last.fm credentials.
             if (viewModel.lastfmAvailable) {
                 item(key = "lastfm") {
                     SettingGroup(title = stringResource(Res.string.lastfm_integration)) {

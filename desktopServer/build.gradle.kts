@@ -39,7 +39,7 @@ val fullBuild = providers.gradleProperty("isFullBuild").map { it == "true" }.orE
 val localSettings = rootProject.layout.projectDirectory.file("local.properties")
 val serviceSettings = layout.buildDirectory.file("generated/services/server-services.properties")
 val prepareServiceSettings = tasks.register("prepareServiceSettings") {
-    val source = localSettings.asFile.takeIf { fullBuild.get() && it.isFile }
+    val source = localSettings.asFile.takeIf { it.isFile }
     // The action may hold only locals: the configuration cache cannot store a reference to the script itself.
     val output = serviceSettings.get().asFile
     inputs.property("fullBuild", fullBuild)
@@ -49,8 +49,13 @@ val prepareServiceSettings = tasks.register("prepareServiceSettings") {
         val services = Properties()
         if (source != null) {
             val settings = Properties().apply { source.inputStream().use { load(it) } }
-            for (key in listOf("LASTFM_API_KEY", "LASTFM_SECRET", "DISCORD_CLIENT_ID", "SENTRY_DSN")) {
+            for (key in listOf("LASTFM_API_KEY", "LASTFM_SECRET")) {
                 settings.getProperty(key)?.let { services.setProperty(key, it) }
+            }
+            if (fullBuild.get()) {
+                for (key in listOf("DISCORD_CLIENT_ID", "SENTRY_DSN")) {
+                    settings.getProperty(key)?.let { services.setProperty(key, it) }
+                }
             }
         }
         output.parentFile.mkdirs()
@@ -260,11 +265,7 @@ dependencies {
     implementation(projects.teal)
     // Only for the addresses other devices can reach this computer at.
     implementation(projects.loginSync)
-    if (fullBuild.get()) {
-        implementation(projects.lastfm)
-    } else {
-        implementation(projects.lastfmEmpty)
-    }
+    implementation(projects.lastfm)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.kotlinx.serialization.json)

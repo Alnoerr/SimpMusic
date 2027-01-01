@@ -21,9 +21,7 @@ package org.simpmusic.lastfm
 
 import com.maxrave.logger.Logger
 
-// LAST.FM build: the real scrobbler. `lastfm-empty` mirrors every declaration in this file as a
-// no-op, so callers never branch on the build flavour — see `cast` / `cast-empty` for the same
-// arrangement.
+// Real Last.fm client used by all app build variants. `lastfm-empty` remains as an unused legacy stub.
 
 /** A logged-in Last.fm account. The session key has no expiry; the user revokes it from last.fm. */
 data class LastfmSession(
