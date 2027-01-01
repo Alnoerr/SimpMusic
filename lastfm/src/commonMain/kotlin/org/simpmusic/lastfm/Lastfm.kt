@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package org.simpmusic.lastfm
 
 import com.maxrave.logger.Logger
@@ -10,6 +29,12 @@ import com.maxrave.logger.Logger
 data class LastfmSession(
     val username: String,
     val sessionKey: String,
+)
+
+/** One play waiting to be sent: the track and when its playback started. */
+data class LastfmScrobble(
+    val track: LastfmTrack,
+    val startedAtEpochSeconds: Long,
 )
 
 /** What SimpMusic knows about a track, in the shape Last.fm's parameters expect. */
@@ -132,8 +157,25 @@ suspend fun scrobble(
     startedAtEpochSeconds: Long,
 ): LastfmOutcome {
     if (!isLastfmAvailable()) return LastfmOutcome.Error(0, "Last.fm is not configured")
-    return LastfmClient.scrobble(apiKey, sharedSecret, sessionKey, track, startedAtEpochSeconds)
+    return LastfmClient.scrobble(apiKey, sharedSecret, sessionKey, listOf(LastfmScrobble(track, startedAtEpochSeconds)))
 }
+
+/**
+ * Sends up to [MAX_SCROBBLE_BATCH] cached plays in one request, oldest first, as Last.fm's
+ * scrobbling guide asks of a client sending plays it could not send earlier. Plays Last.fm filters
+ * out (a filtered name, a timestamp too old) are dropped by Last.fm and come back as [LastfmOutcome.Ok]:
+ * sending them again would be filtered the same way.
+ */
+suspend fun scrobbleBatch(
+    sessionKey: String,
+    scrobbles: List<LastfmScrobble>,
+): LastfmOutcome {
+    if (!isLastfmAvailable()) return LastfmOutcome.Error(0, "Last.fm is not configured")
+    return LastfmClient.scrobble(apiKey, sharedSecret, sessionKey, scrobbles)
+}
+
+/** Last.fm's limit on one `track.scrobble` request. */
+const val MAX_SCROBBLE_BATCH = 50
 
 /** Mirrors a like onto Last.fm's loved tracks. */
 suspend fun setLoved(

@@ -1,13 +1,35 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.viewModel
 
 import androidx.lifecycle.viewModelScope
 import com.maxrave.common.Config
 import com.maxrave.domain.data.entities.EpisodeEntity
 import com.maxrave.domain.data.entities.PodcastsEntity
+import com.maxrave.domain.data.model.playback.TrackPosition
 import com.maxrave.domain.data.model.podcast.PodcastBrowse
 import com.maxrave.domain.data.model.searchResult.songs.Artist
+import com.maxrave.domain.data.model.searchResult.songs.Thumbnail
 import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
+import com.maxrave.domain.repository.PlaybackPositionRepository
 import com.maxrave.domain.repository.PodcastRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.domain.utils.toTrack
@@ -64,7 +86,16 @@ sealed class PodcastUIEvent {
 
 class PodcastViewModel(
     private val podcastRepository: PodcastRepository,
+    private val playbackPositionRepository: PlaybackPositionRepository,
 ) : BaseViewModel() {
+    /** Where each half-heard episode stopped, by video id. */
+    private val _positions = MutableStateFlow<Map<String, TrackPosition>>(emptyMap())
+    val positions: StateFlow<Map<String, TrackPosition>> = _positions.asStateFlow()
+
+    init {
+        viewModelScope.launch { playbackPositionRepository.positions.collect { _positions.value = it } }
+    }
+
     private val _uiState = MutableStateFlow<PodcastUIState>(PodcastUIState.Loading)
     val uiState: StateFlow<PodcastUIState> = _uiState.asStateFlow()
 
@@ -73,6 +104,16 @@ class PodcastViewModel(
 
     private val _isFavorite = MutableStateFlow(false)
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
+
+    init {
+        whenAgentSaves {
+            val row = podcastRepository.getPodcast(_podcastEntity.value?.podcastId ?: return@whenAgentSaves).firstOrNull()
+            if (row != null && _podcastEntity.value?.podcastId == row.podcastId) {
+                _isFavorite.value = row.isFavorite
+                _podcastEntity.update { it?.copy(isFavorite = row.isFavorite) }
+            }
+        }
+    }
 
     fun clearPodcastBrowse() {
         _uiState.value = PodcastUIState.Loading
@@ -142,7 +183,12 @@ class PodcastViewModel(
                                                     name = podcastWithEpisodes.podcast.authorName,
                                                 ),
                                             authorThumbnail = podcastWithEpisodes.podcast.authorThumbnail,
-                                            thumbnail = listOf(),
+                                            thumbnail =
+                                                listOfNotNull(
+                                                    podcastWithEpisodes.podcast.thumbnail?.let {
+                                                        Thumbnail(height = 544, url = it, width = 544)
+                                                    },
+                                                ),
                                             description = podcastWithEpisodes.podcast.description,
                                             listEpisode = episodes,
                                         )
@@ -256,7 +302,7 @@ class PodcastViewModel(
         viewModelScope.launch {
             podcastRepository.updatePodcastInLibraryNow(id).collectLatest {
                 // Podcast đã được cập nhật trong thư viện
-                log("Podcast $id updated in library at ${System.currentTimeMillis()}")
+                log("Podcast $id updated in library at ${com.maxrave.simpmusic.extension.currentTimeMillisNow()}")
             }
         }
     }
@@ -341,7 +387,8 @@ class PodcastViewModel(
             }
 
             is PodcastUIEvent.Share -> {
-                val url = "https://music.youtube.com/playlist?list=${event.podcastId}"
+                // MPSP names the podcast's page; a link takes the playlist id behind it.
+                val url = "https://music.youtube.com/playlist?list=${event.podcastId.removePrefix("MPSP")}"
                 shareUrl(
                     title = getString(Res.string.share_url),
                     url = url,

@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic
 
 import androidx.compose.foundation.layout.Column
@@ -53,12 +72,24 @@ import com.maxrave.simpmusic.ui.mini_player.MiniPlayerManager
 import com.maxrave.simpmusic.ui.mini_player.MiniPlayerWindow
 import com.maxrave.simpmusic.ui.theme.isDarkTheme
 import com.maxrave.simpmusic.utils.ComposeResUtils
+import com.maxrave.simpmusic.utils.MixCoverInterceptor
 import com.maxrave.simpmusic.utils.NetworkFirstInterceptor
+import com.maxrave.simpmusic.utils.StoredArtworkInterceptor
+import com.maxrave.domain.repository.ArtworkRepository
 import com.maxrave.simpmusic.utils.VersionManager
+import com.maxrave.domain.utils.Telemetry
+import com.maxrave.domain.utils.TelemetrySink
+import io.sentry.metrics.SentryMetricsParameters
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.changeLanguageNative
 import dev.nucleusframework.composenativetray.tray.api.Tray
 import dev.nucleusframework.core.runtime.SingleInstanceManager
+import io.sentry.ScopeCallback
+import io.sentry.ScopeType
+import io.sentry.Sentry
+import io.sentry.SentryLevel
+import io.sentry.protocol.OperatingSystem
+import io.sentry.protocol.User
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,6 +102,7 @@ import kotlinx.coroutines.runBlocking
 import lansync.api.LanSyncController
 import multiplatform.network.cmptoast.ToastHost
 import multiplatform.network.cmptoast.showToast
+import com.maxrave.ktorext.network.applyAppNetwork
 import okhttp3.OkHttpClient
 import okio.FileSystem
 import org.jetbrains.compose.resources.getString
@@ -80,7 +112,6 @@ import org.koin.core.context.loadKoinModules
 import org.koin.core.context.startKoin
 import org.koin.java.KoinJavaComponent.inject
 import org.koin.mp.KoinPlatform.getKoin
-import org.simpmusic.desktopsentry.DesktopSentry
 import org.simpmusic.discord.configDiscord
 import org.simpmusic.lastfm.configLastfm
 import simpmusic.composeapp.generated.resources.Res
@@ -99,8 +130,21 @@ import java.awt.event.ComponentEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.util.prefs.Preferences
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+private const val SENTRY_APP_OPEN = "app.open"
 import javax.swing.Timer
 
+
+/**
+ * How long a second instance on macOS waits for the link it was launched with before it hands over to the
+ * running one. macOS sends that link as an Apple Event once the app has finished launching, never in args.
+ */
+private const val MAC_LINK_WAIT_MS = 3_000L
 
 /**
  * Any `scheme://…` command-line argument. RFC 3986 §3.1 allows ALPHA followed by
@@ -149,10 +193,13 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
     // macOS: receives URI via Desktop open URI handler (app already running or launched via scheme)
     // Windows/Linux: receives URI as command-line argument
     val isMacOS = System.getProperty("os.name", "").contains("Mac", ignoreCase = true)
+    // The first link macOS hands this process. A second instance waits on it below to forward it.
+    val macLaunchLink = CompletableFuture<String>()
     if (isMacOS && java.awt.Desktop.isDesktopSupported()) {
         val desktop = java.awt.Desktop.getDesktop()
         try {
             desktop.setOpenURIHandler { event ->
+                macLaunchLink.complete(event.uri.toString())
                 DesktopDeepLinkHandler.onNewUri(event.uri.toString())
             }
         } catch (_: UnsupportedOperationException) {
@@ -189,9 +236,24 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
     //
     // A second instance forwards its deep link inside the restore request itself: the library
     // writes it before the request appears, so the running instance never looks too early (#2894).
+    //
+    // On macOS the link is not in args: it arrives as an Apple Event after launch, which a second instance
+    // used to miss by returning first. That second instance is what macOS starts when the app that owns the
+    // scheme (the installed SimpMusic) is not the one running, e.g. a hot reload run during a Discord or
+    // Last.fm login. It now waits for the link before the request is moved into place. Only a second
+    // instance runs this block, so a normal launch never waits.
     val isSingleInstance =
         SingleInstanceManager.isSingleInstance(
-            onRestoreFileCreated = { deepLinkArg?.let { DesktopDeepLinkHandler.writePendingUri(this, it) } },
+            onRestoreFileCreated = {
+                val link =
+                    deepLinkArg
+                        ?: if (isMacOS) {
+                            runCatching { macLaunchLink.get(MAC_LINK_WAIT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
+                        } else {
+                            null
+                        }
+                link?.let { DesktopDeepLinkHandler.writePendingUri(this, it) }
+            },
             onRestoreRequest = {
                 DesktopDeepLinkHandler.readPendingUri(this)
                 DesktopRestoreSignal.request()
@@ -240,7 +302,38 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
 
     VersionManager.initialize()
     configLastfm(BuildKonfig.lastfmApiKey, BuildKonfig.lastfmSecret)
-    DesktopSentry.initialize(BuildKonfig.sentryDsn, VersionManager.getVersionName())
+    if (BuildKonfig.sentryDsn.isNotEmpty()) {
+        val installationId = machineId()
+        Sentry.init { options ->
+            options.dsn = BuildKonfig.sentryDsn
+            options.release = "simpmusic-desktop@${VersionManager.getVersionName()}"
+            // Runs started by desktopApp's JavaExec tasks (run, hotRunJvm) carry -Dsimpmusic.dev=true, as AppIdentity reads above.
+            options.environment = if (System.getProperty("simpmusic.dev") == "true") "development" else "production"
+            options.setDiagnosticLevel(SentryLevel.ERROR)
+            options.distinctId = installationId
+            options.isSendDefaultPii = true
+            options.setTracesSampler { context -> if (context.transactionContext.name == SENTRY_APP_OPEN) 1.0 else 0.0 }
+            // On the JVM the SDK adds the computer's hostname to every metric as server.address.
+            options.metrics.setBeforeSend { metric, _ ->
+                metric.attributes?.remove("server.address")
+                metric
+            }
+        }
+        // sentry-java fills in no OS context on the JVM (only sentry-android does). The global scope reaches
+        // every event and the app.open transaction, on every thread.
+        val os = desktopOs()
+        Sentry.configureScope(ScopeType.GLOBAL) { it.contexts.setOperatingSystem(os) }
+        if (installationId != null) Sentry.setUser(User().apply { id = installationId })
+        Sentry.startSession()
+        Sentry.startTransaction(SENTRY_APP_OPEN, SENTRY_APP_OPEN).finish()
+        // The JVM SDK adds no OS to metrics; same keys as Android's, values as Sentry shows them on crashes.
+        Telemetry.devicePersona =
+            buildMap {
+                os.name?.let { put("os.name", it) }
+                os.version?.let { put("os.version", it) }
+            }
+        Telemetry.sink = DesktopTelemetrySink
+    }
 
     val mediaPlayerHandler by inject<MediaPlayerHandler>(MediaPlayerHandler::class.java)
     mediaPlayerHandler.showToast = { type ->
@@ -248,6 +341,10 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
             when (type) {
                 ToastType.ExplicitContent -> {
                     runBlocking { getString(Res.string.explicit_content_blocked) }
+                }
+
+                ToastType.NotDownloaded -> {
+                    runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.OFFLINE_ONLY_NOT_DOWNLOADED) }
                 }
 
                 is ToastType.PlayerError -> {
@@ -260,8 +357,15 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
             },
         )
     }
+    // A stack trace when there is one (mpv's own errors have none); otherwise the old message, so those issues keep grouping.
     mediaPlayerHandler.pushPlayerError = { error ->
-        DesktopSentry.captureMessage("Player Error: ${error.message}, code: ${error.errorCode}, code name: ${error.errorCodeName}")
+        val tags = ScopeCallback { scope -> Telemetry.playerErrorTags(error).forEach { (key, value) -> scope.setTag(key, value) } }
+        val cause = error.cause
+        if (cause != null) {
+            Sentry.captureException(cause, tags)
+        } else {
+            Sentry.captureMessage("Player Error: ${error.message}, code: ${error.errorCode}, code name: ${error.errorCodeName}", tags)
+        }
     }
 
     // Register simpmusic:// protocol handler on Windows (HKCU, no admin needed)
@@ -378,7 +482,7 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
             Divider()
             Item(quitAppString) {
                 mediaPlayerHandler.release()
-                DesktopSentry.endSession()
+                Sentry.endSession()
                 exitApplication()
             }
         }
@@ -535,11 +639,13 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
                         ImageLoader
                             .Builder(context)
                             .components {
+                                add(StoredArtworkInterceptor { getKoin().get<ArtworkRepository>() })
+                                add(MixCoverInterceptor())
                                 add(NetworkFirstInterceptor { imageLoader })
                                 add(
                                     OkHttpNetworkFetcherFactory(
                                         callFactory = {
-                                            OkHttpClient()
+                                            OkHttpClient.Builder().applyAppNetwork().build()
                                         },
                                     ),
                                 )
@@ -599,6 +705,120 @@ private object DesktopRestoreSignal {
     }
 }
 
+/**
+ * The OS's own machine id, hashed so the raw value never leaves the machine: stable across launches
+ * and reinstalls without storing anything. When the OS will not say, a random id kept in ~/.simpmusic
+ * (see [storedInstallationId]). Blocking (runs a process on Windows and macOS).
+ */
+private fun machineId(): String? {
+    val os = System.getProperty("os.name").orEmpty()
+    val raw =
+        runCatching {
+            when {
+                os.startsWith("Windows") -> {
+                    // /reg:64: MachineGuid exists only in the 64-bit registry view.
+                    runCommand("reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64")
+                        .substringAfter("REG_SZ", "")
+                        .trim()
+                }
+
+                os.startsWith("Mac") -> {
+                    Regex("\"IOPlatformUUID\" = \"([^\"]+)\"")
+                        .find(runCommand("ioreg", "-rd1", "-c", "IOPlatformExpertDevice"))
+                        ?.groupValues
+                        ?.get(1)
+                }
+
+                else -> {
+                    listOf("/etc/machine-id", "/var/lib/dbus/machine-id")
+                        .firstNotNullOfOrNull { path -> File(path).takeIf { it.canRead() }?.readText()?.trim() }
+                }
+            }
+        }.getOrNull()
+    if (raw.isNullOrBlank()) return storedInstallationId()
+    return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/** A random id written once to ~/.simpmusic/installation_id, so a machine whose OS gives no id still has one. Null only if the file cannot be written. */
+private fun storedInstallationId(): String? =
+    runCatching {
+        val file = File(getHomeFolderPath(listOf(".simpmusic")), "installation_id")
+        file.takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UUID.randomUUID().toString().also {
+                file.parentFile?.mkdirs()
+                file.writeText(it)
+            }
+    }.getOrNull()
+
+private object DesktopTelemetrySink : TelemetrySink {
+    override fun count(
+        name: String,
+        attributes: Map<String, String>,
+    ) = Sentry.metrics().count(name, 1.0, null, SentryMetricsParameters.create(attributes))
+
+    override fun add(
+        name: String,
+        value: Double,
+        attributes: Map<String, String>,
+    ) = Sentry.metrics().distribution(name, value, null, SentryMetricsParameters.create(attributes))
+
+    override fun flush() = Sentry.flush(2_000)
+}
+
+/**
+ * The OS as Sentry shows it ("Windows 11 24H2", "macOS 27.0.1", "Ubuntu 24.04"). Name and version are set
+ * explicitly, so Sentry does not guess from a raw description — its Windows table stops at build 22999.
+ * Falls back to the JDK's own values when anything fails. Blocking (runs `reg` on Windows).
+ */
+private fun desktopOs(): OperatingSystem {
+    val osName = System.getProperty("os.name").orEmpty()
+    val osVersion = System.getProperty("os.version")
+    return runCatching {
+        OperatingSystem().apply {
+            when {
+                osName.startsWith("Windows") -> {
+                    // The JDK's os.version is "10.0" on both Windows 10 and 11; the build lives in the registry.
+                    val reg = runCommand("reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "/reg:64")
+
+                    fun value(key: String) = Regex("^\\s+$key\\s+REG_\\w+\\s+(\\S+)", RegexOption.MULTILINE).find(reg)?.groupValues?.get(1)
+                    val ubr = value("UBR")?.removePrefix("0x")?.toIntOrNull(16)
+                    name = "Windows"
+                    // ReleaseId is what Windows 10 had before DisplayVersion arrived in 20H2.
+                    version = listOfNotNull(osName.removePrefix("Windows "), value("DisplayVersion") ?: value("ReleaseId")).joinToString(" ")
+                    build = value("CurrentBuild")?.let { if (ubr != null) "$it.$ubr" else it }
+                }
+
+                osName.startsWith("Mac") -> {
+                    // Not os.version: JDKs without JDK-8359830 (the bundled runtime is 21.0.2) report macOS 26 as
+                    // "16.0". The hidden link is the file that fix reads, unaffected by SYSTEM_VERSION_COMPAT.
+                    val plist = File("/System/Library/CoreServices/.SystemVersionPlatform.plist").readText()
+
+                    fun value(key: String) = Regex("<key>$key</key>\\s*<string>([^<]+)</string>").find(plist)?.groupValues?.get(1)
+                    name = "macOS"
+                    version = value("ProductVersion")
+                    build = value("ProductBuildVersion")
+                }
+
+                else -> {
+                    // os-release(5): /etc/os-release wins, /usr/lib/os-release is the fallback.
+                    val release =
+                        listOf("/etc/os-release", "/usr/lib/os-release")
+                            .firstNotNullOfOrNull { path -> File(path).takeIf { it.canRead() }?.readLines() }
+                            .orEmpty()
+                            .associate { it.substringBefore('=') to it.substringAfter('=').trim('"', '\'') }
+                    name = release["NAME"] ?: osName
+                    version = release["VERSION_ID"]
+                    kernelVersion = osVersion
+                }
+            }
+        }
+    }.getOrElse {
+        OperatingSystem().apply {
+            name = osName
+            version = osVersion
+        }
+    }
+}
 // Skiko draws into a heavyweight java.awt.Canvas nested somewhere under the content pane.
 private fun Container.findCanvas(predicate: (Canvas) -> Boolean): Canvas? =
     components.firstNotNullOfOrNull { if (it is Canvas) it.takeIf(predicate) else (it as? Container)?.findCanvas(predicate) }

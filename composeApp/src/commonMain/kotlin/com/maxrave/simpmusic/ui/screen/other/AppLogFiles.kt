@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.screen.other
 
 import com.maxrave.domain.extension.epochMillisToLocalDateTime
@@ -7,10 +26,9 @@ import com.maxrave.simpmusic.expect.shareImage
 import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.utils.VersionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.number
-import java.io.File
-import java.io.RandomAccessFile
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -63,9 +81,9 @@ internal class LogTail(
 
     /** True when [lines] changed. */
     fun poll(): Boolean {
-        val files = Logger.logFiles(name).map(::File)
+        val files = Logger.logFiles(name)
         val live = files.lastOrNull() ?: return false
-        val size = live.length()
+        val size = logFileLength(live)
         return when {
             // First read, or the live file rolled over and started again from empty.
             liveOffset < 0 || size < liveOffset -> {
@@ -85,10 +103,10 @@ internal class LogTail(
         }
     }
 
-    private fun reload(files: List<File>) {
+    private fun reload(files: List<String>) {
         nextId = 0
         val text = StringBuilder()
-        files.dropLast(1).filter(File::exists).forEach { text.append(it.readText()) }
+        files.dropLast(1).filter(::logFileExists).forEach { text.append(readLogFileText(it)) }
         val (liveText, end) = readCompleteLines(files.last(), 0)
         text.append(liveText)
         liveOffset = end
@@ -110,23 +128,18 @@ internal class LogTail(
     }
 }
 
+// File access: java.io on Android and Desktop (AppLogFiles.android.kt / AppLogFiles.jvm.kt), okio on iOS.
+internal expect fun logFileExists(path: String): Boolean
+
+internal expect fun logFileLength(path: String): Long
+
+internal expect fun readLogFileText(path: String): String
+
 /** Everything from [from] to the last complete line, and the offset just past it. */
-private fun readCompleteLines(
-    file: File,
+internal expect fun readCompleteLines(
+    path: String,
     from: Long,
-): Pair<String, Long> {
-    if (!file.exists()) return "" to 0L
-    RandomAccessFile(file, "r").use { raf ->
-        val length = raf.length()
-        if (length <= from) return "" to from
-        val bytes = ByteArray((length - from).toInt())
-        raf.seek(from)
-        raf.readFully(bytes)
-        val end = bytes.lastIndexOf('\n'.code.toByte())
-        if (end < 0) return "" to from
-        return bytes.decodeToString(0, end + 1) to from + end + 1
-    }
-}
+): Pair<String, Long>
 
 private class ParsedLog(
     val leading: String,
@@ -219,7 +232,7 @@ internal suspend fun exportLog(chooserTitle: String): Boolean {
                     for (name in listOf(Logger.APP_LOG, Logger.ERROR_LOG)) {
                         appendLine()
                         appendLine("===== $name.log =====")
-                        Logger.logFiles(name).map(::File).filter(File::exists).forEach { append(it.readText()) }
+                        Logger.logFiles(name).filter(::logFileExists).forEach { append(readLogFileText(it)) }
                     }
                 }.let(::redactSecrets).encodeToByteArray()
             }.getOrNull()

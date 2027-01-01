@@ -1,5 +1,25 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.screen.library
 
+import com.maxrave.simpmusic.ui.tips.FeatureTip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -57,6 +77,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.maxrave.common.LibraryChipType
+import com.maxrave.domain.utils.Telemetry
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.model.taste.TasteProfile
 import com.maxrave.domain.utils.LocalResource
@@ -73,7 +94,7 @@ import com.maxrave.simpmusic.extension.ultraThinBarStyle
 import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.ui.component.AddToPlaylistModalBottomSheet
 import com.maxrave.simpmusic.ui.component.Chip
-import com.maxrave.simpmusic.ui.component.CreateLocalPlaylistSheet
+import com.maxrave.simpmusic.ui.component.CreateLocalPlaylistDialog
 import com.maxrave.simpmusic.ui.component.EndOfPage
 import com.maxrave.simpmusic.ui.component.GridLibraryPlaylist
 import com.maxrave.simpmusic.ui.component.LibraryItem
@@ -211,6 +232,7 @@ fun LibraryScreen(
 
     LaunchedEffect(currentFilter, currentFilter in libraryTabs) {
         if (currentFilter !in libraryTabs) return@LaunchedEffect
+        Telemetry.event("library_tab", "tab" to currentFilter.toStringValue())
         when (currentFilter) {
             LibraryChipType.YOUTUBE_MUSIC_PLAYLIST -> {
                 if (youTubePlaylist.data.isNullOrEmpty()) {
@@ -326,13 +348,15 @@ fun LibraryScreen(
                             item(key = "taste") {
                                 val tasteState by tasteViewModel.uiState.collectAsStateWithLifecycle()
                                 if (tasteState != TasteUiState.Hidden) {
-                                    TasteCard(
-                                        state = tasteState,
-                                        onGenerate = tasteViewModel::generate,
-                                        onOpenSettings = { navController.navigate(SettingsDestination) },
-                                        onShare = { sharingTaste = it },
-                                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                                    )
+                                    FeatureTip("library_taste") {
+                                        TasteCard(
+                                            state = tasteState,
+                                            onGenerate = tasteViewModel::generate,
+                                            onOpenSettings = { navController.navigate(SettingsDestination) },
+                                            onShare = { sharingTaste = it },
+                                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -472,7 +496,7 @@ fun LibraryScreen(
         ShareTasteSheet(profile = profile, onDismiss = { sharingTaste = null })
     }
     if (showAddSheet) {
-        CreateLocalPlaylistSheet(
+        CreateLocalPlaylistDialog(
             onDismiss = { showAddSheet = false },
             onCreate = viewModel::createPlaylist,
         )
@@ -563,8 +587,18 @@ fun LibraryScreen(
                 LaunchedEffect(type, currentFilter) {
                     if (type == currentFilter) chipRequester.bringIntoView()
                 }
-                Box(Modifier.bringIntoViewRequester(chipRequester)) {
-                    Chip(
+                if (type == LibraryChipType.YOUTUBE_MUSIC_PLAYLIST && loggedIn != true) {
+                    return@forEach
+                }
+                // Nothing to recap without the plays — gated exactly as the YouTube chip above
+                // is gated on being logged in.
+                if (type == LibraryChipType.WRAPPED && localTrackingEnabled != true) {
+                    return@forEach
+                }
+                // Only the Wrapped chip carries a tooltip; any other id is not in FeatureTips and draws as is.
+                FeatureTip(if (type == LibraryChipType.WRAPPED) "library_wrapped" else "") {
+                    Box(Modifier.bringIntoViewRequester(chipRequester)) {
+                        Chip(
                         isAnimated = false,
                         isSelected = type == currentFilter,
                         text =
@@ -583,6 +617,7 @@ fun LibraryScreen(
                     ) {
                         viewModel.setCurrentScreen(type)
                     }
+                }
                 }
             }
         }

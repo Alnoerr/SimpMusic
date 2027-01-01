@@ -1,14 +1,29 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.screen.player.content.applemusic
 
+import com.maxrave.simpmusic.ui.tips.FeatureTip
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,7 +72,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +81,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -87,6 +102,7 @@ import com.maxrave.simpmusic.ui.component.ValueSlider
 import com.maxrave.simpmusic.ui.component.heartBurst
 import com.maxrave.simpmusic.ui.component.rememberHeartBurstState
 import com.maxrave.simpmusic.ui.component.rememberHolderPainter
+import com.maxrave.simpmusic.ui.component.agent.AgentMark
 import com.maxrave.simpmusic.ui.icon.ArrowBackIosNew
 import com.maxrave.simpmusic.ui.icon.CommentOutline
 import com.maxrave.simpmusic.ui.icon.FastForward
@@ -106,15 +122,18 @@ import com.maxrave.simpmusic.ui.icon.Star
 import com.maxrave.simpmusic.ui.icon.StarBorder
 import com.maxrave.simpmusic.ui.icon.VolumeDown
 import com.maxrave.simpmusic.ui.icon.VolumeUp
+import com.maxrave.simpmusic.ui.screen.player.content.CrossfadeLabel
+import com.maxrave.simpmusic.ui.screen.player.content.HandoverHalo
 import com.maxrave.simpmusic.ui.screen.player.content.NowPlayingContentActions
 import com.maxrave.simpmusic.ui.screen.player.content.NowPlayingContentState
 import com.maxrave.simpmusic.ui.screen.player.content.YouTubeLikedGlyph
+import com.maxrave.simpmusic.ui.screen.player.content.lineSwapSpec
 import com.maxrave.simpmusic.ui.theme.ArtworkShape
 import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.UIEvent
 import org.jetbrains.compose.resources.stringResource
 import simpmusic.composeapp.generated.resources.Res
-import simpmusic.composeapp.generated.resources.crossfading
+import simpmusic.composeapp.generated.resources.from_queue
 import simpmusic.composeapp.generated.resources.live_badge
 import kotlin.math.roundToLong
 import org.koin.compose.koinInject
@@ -163,8 +182,6 @@ internal data class AppleMusicTypography(
     val mainArtist: TextStyle,
     val compactTitle: TextStyle,
     val compactArtist: TextStyle,
-    val queueSectionHeader: TextStyle,
-    val queueSectionSubtitle: TextStyle,
     val times: TextStyle,
     val footer: TextStyle,
     val idleLyric: TextStyle,
@@ -197,8 +214,6 @@ internal fun rememberAppleMusicTypography(): AppleMusicTypography {
         // switching the title to labelSmall outright would also switch it to the subtitle's grey.
         compactTitle = t.titleMedium.copy(fontSize = t.labelSmall.fontSize),
         compactArtist = t.bodySmall.copy(color = AppleMusicSecondaryText),
-        queueSectionHeader = t.titleMedium,
-        queueSectionSubtitle = t.bodySmall.copy(color = AppleMusicSecondaryText),
         times = t.bodyMedium.copy(color = AppleMusicSecondaryText),
         footer = t.bodySmall.copy(color = AppleMusicSecondaryText),
         idleLyric = t.bodyMedium.copy(color = Color.White),
@@ -411,6 +426,7 @@ internal fun AppleMusicCompactHeader(
     // A back button ahead of the artwork; only the SoundCloud style passes one, to leave its
     // borrowed Lyrics page for its card.
     onBack: (() -> Unit)? = null,
+    fromQueue: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -452,7 +468,7 @@ internal fun AppleMusicCompactHeader(
                     ExplicitBadge(modifier = Modifier.size(20.dp).padding(end = 4.dp))
                 }
                 Text(
-                    text = state.screenData.artistName,
+                    text = if (fromQueue) "${stringResource(Res.string.from_queue)} · ${state.screenData.artistName}" else state.screenData.artistName,
                     style = typography.compactArtist,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -478,6 +494,8 @@ internal fun AppleMusicThinSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     onValueChangeFinished: (() -> Unit)? = null,
+    // Drawn under the track, whose height it is given, and outside the clip that would cut a light off.
+    halo: @Composable (Dp) -> Unit = {},
 ) {
     // The slider's "phồng" is a track that thickens while touched/dragged — same spring feel as
     // the button inflate, expressed the way a bar can.
@@ -508,21 +526,24 @@ internal fun AppleMusicThinSlider(
                 // keeps both ends of the bar equally round, and gives the played portion the flat
                 // right edge Apple's own bar has.
                 val fraction = value.coerceIn(0f, 1f)
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(trackHeight)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(AppleMusicTrackInactive),
-                ) {
+                Box(contentAlignment = Alignment.CenterStart) {
+                    halo(trackHeight)
                     Box(
                         modifier =
                             Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fraction)
-                                .background(activeColor),
-                    )
+                                .fillMaxWidth()
+                                .height(trackHeight)
+                                .clip(RoundedCornerShape(percent = 50))
+                                .background(AppleMusicTrackInactive),
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fraction)
+                                    .background(activeColor),
+                        )
+                    }
                 }
             },
             thumb = {
@@ -587,61 +608,25 @@ internal fun AppleMusicTimesRow(
                 textAlign = TextAlign.Right,
             )
         }
-        // ONE slot holding two alternatives — and both of them stay composed, swapping on alpha
-        // rather than on presence. AnimatedVisibility removes its content from the LAYOUT, so the
-        // slot would take the height of whichever state was up, and with NEITHER showing (no
-        // quality known, not crossfading) it would collapse to nothing — every swap resizing this
-        // row and shoving the transport below it. Holding both keeps the height fixed. The
-        // cross-fade looks identical — alpha is what fadeIn/fadeOut animated anyway.
+        // ONE slot for two lines in turn. The quality line stays composed, at alpha 0 while the crossfade
+        // label has the slot or no quality is known, because it holds the slot's height: without it the row
+        // would be resized at every swap, shoving the transport below it.
         Box(contentAlignment = Alignment.Center) {
-            // Sweep head for the "Crossfading" shimmer, 0..1. Runs UNCONDITIONALLY — put behind the
-            // crossfade check it would restart from zero every time the label appears, which is the
-            // same reason the other two styles declare it outside their own visibility gate.
-            val sweepTransition = rememberInfiniteTransition(label = "appleMusicCrossfadeSweep")
-            val crossfadeSweep by sweepTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation = tween(3200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-                label = "appleMusicSweepHead",
-            )
+            val crossfading = state.timelineState.isCrossfading
             val quality = state.audioQualityLabel
-            val crossfadeLabelAlpha by animateFloatAsState(
-                targetValue = if (state.timelineState.isCrossfading) 1f else 0f,
-                label = "appleMusicCrossfadeLabelAlpha",
-            )
+            val showsQuality = !crossfading && quality != null
             val qualityLabelAlpha by animateFloatAsState(
-                targetValue = if (!state.timelineState.isCrossfading && quality != null) 1f else 0f,
+                targetValue = if (showsQuality) 1f else 0f,
+                animationSpec = lineSwapSpec(entering = showsQuality),
                 label = "appleMusicQualityLabelAlpha",
             )
-            Box(modifier = Modifier.alpha(crossfadeLabelAlpha)) {
-                // Identical treatment to Classic and M3 Expressive: a highlight swept through the
-                // glyphs with a text brush — no overlay, no clipping.
-                val shimmerSpan = 140f
-                val shimmerHead = crossfadeSweep * (shimmerSpan * 3f) - shimmerSpan
-                val labelColor = typography.times.color
-                Text(
-                    text = stringResource(Res.string.crossfading),
-                    style =
-                        typography.times.copy(
-                            brush =
-                                Brush.horizontalGradient(
-                                    0f to labelColor.copy(alpha = 0.45f),
-                                    // The sweep head is PURE white, not the resting label colour — that
-                                    // colour is an adaptive grey, and a grey gleam reads as no gleam.
-                                    0.5f to Color.White,
-                                    1f to labelColor.copy(alpha = 0.45f),
-                                    startX = shimmerHead,
-                                    endX = shimmerHead + shimmerSpan,
-                                    tileMode = TileMode.Clamp,
-                                ),
-                        ),
-                    textAlign = TextAlign.Center,
-                )
-            }
+            CrossfadeLabel(
+                crossfading = crossfading,
+                outgoingCover = state.outgoingCover,
+                incomingCover = state.incomingCover,
+                style = typography.times,
+                light = state.crossfadeLight,
+            )
             // The quality line: a small headphones glyph ahead of the stream's own figures,
             // bare on the page and dimmer than the times either side of it. The figures change
             // with the track and so crossfade in with it rather than snapping.
@@ -829,9 +814,10 @@ internal fun AppleMusicDockButton(
 }
 
 /**
- * Lyrics · [Output | Listen Together | Comments] · Queue. The capsule holds the two
+ * Lyrics · [Output | Listen Together | Comments | Agent] · Queue. The capsule holds the two
  * answers to "where is this playing": which speaker (the output sheet, which is also where Cast
- * lives now) and which people (Listen Together), with the comments sheet at its right end. Joined
+ * lives now) and which people (Listen Together), then the comments sheet and, while Settings has
+ * it on ([onOpenAgent] is null otherwise), the agent at its right end. Joined
  * by hairlines rather than gaps, so the segments read as one object.
  */
 @Composable
@@ -844,6 +830,7 @@ internal fun AppleMusicActionRow(
     onOpenOutput: () -> Unit,
     onOpenListenTogether: () -> Unit,
     onOpenComments: () -> Unit,
+    onOpenAgent: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) = LeftToRight {
     // Straight off the repository, like ListenTogetherIconButton: one boolean off a StateFlow is all
@@ -854,11 +841,16 @@ internal fun AppleMusicActionRow(
         // At full width the row is 274dp, more than the landscape side panel holds on a narrow
         // tablet or Desktop window. There the segments give up width first, keeping 16dp spare, down
         // to 36dp (the glyph still clear of the capsule's rounded ends): the row fits down to 190dp.
+        // A fourth segment needs 227dp. Without the room for it the agent is left to its button on Home, rather than
+        // the queue being pushed out of the row.
+        val openAgent = onOpenAgent.takeIf { maxWidth >= DOCK_BUTTON_SIZE * 2 + 36.dp * 4 + 3.dp }
+        val segments = if (openAgent != null) 4 else 3
+        val hairlines = (segments - 1).dp
         val segmentWidth =
-            ((maxWidth - DOCK_BUTTON_SIZE * 2 - 2.dp - 16.dp) / 3).coerceIn(36.dp, CAPSULE_SEGMENT_WIDTH)
+            ((maxWidth - DOCK_BUTTON_SIZE * 2 - hairlines - 16.dp) / segments).coerceIn(36.dp, CAPSULE_SEGMENT_WIDTH)
         // A quarter of the spare width at each end, the rest between. SpaceEvenly
         // over the full row pushed the two glyphs out to the gutters, away from the capsule.
-        val content = DOCK_BUTTON_SIZE * 2 + segmentWidth * 3 + 2.dp
+        val content = DOCK_BUTTON_SIZE * 2 + segmentWidth * segments + hairlines
         val edgeInset = ((maxWidth - content) / 4).coerceAtLeast(0.dp)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = edgeInset),
@@ -866,16 +858,18 @@ internal fun AppleMusicActionRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Re-tapping the active tab returns to MAIN — the dock is a toggle, not one-way nav.
-            AppleMusicDockButton(
-                icon = SimpIcons.Lyrics,
-                active = viewState == AppleMusicView.LYRICS,
-                activeColor = activeColor,
-                activeContentColor = activeContentColor,
-                enabled = lyricsAvailable,
-                onClick = {
-                    onSelectView(if (viewState == AppleMusicView.LYRICS) AppleMusicView.MAIN else AppleMusicView.LYRICS)
-                },
-            )
+            FeatureTip("player_lyrics", enabled = lyricsAvailable) {
+                AppleMusicDockButton(
+                    icon = SimpIcons.Lyrics,
+                    active = viewState == AppleMusicView.LYRICS,
+                    activeColor = activeColor,
+                    activeContentColor = activeContentColor,
+                    enabled = lyricsAvailable,
+                    onClick = {
+                        onSelectView(if (viewState == AppleMusicView.LYRICS) AppleMusicView.MAIN else AppleMusicView.LYRICS)
+                    },
+                )
+            }
             Row(
                 modifier =
                     Modifier
@@ -884,12 +878,14 @@ internal fun AppleMusicActionRow(
                         .background(Color.White.copy(alpha = 0.12f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppleMusicCapsuleSegment(
-                    icon = SimpIcons.Headphones,
-                    width = segmentWidth,
-                    highlighted = false,
-                    onClick = onOpenOutput,
-                )
+                FeatureTip("player_output") {
+                    AppleMusicCapsuleSegment(
+                        icon = SimpIcons.Headphones,
+                        width = segmentWidth,
+                        highlighted = false,
+                        onClick = onOpenOutput,
+                    )
+                }
                 Box(
                     modifier =
                         Modifier
@@ -910,22 +906,38 @@ internal fun AppleMusicActionRow(
                             .fillMaxHeight()
                             .background(Color.White.copy(alpha = 0.20f)),
                 )
-                AppleMusicCapsuleSegment(
-                    icon = SimpIcons.CommentOutline,
-                    width = segmentWidth,
-                    highlighted = false,
-                    onClick = onOpenComments,
+                FeatureTip("player_comments") {
+                    AppleMusicCapsuleSegment(
+                        icon = SimpIcons.CommentOutline,
+                        width = segmentWidth,
+                        highlighted = false,
+                        onClick = onOpenComments,
+                    )
+                }
+                if (openAgent != null) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(Color.White.copy(alpha = 0.20f)),
+                    )
+                    AppleMusicCapsuleSegment(width = segmentWidth, highlighted = false, onClick = openAgent) { tint, modifier ->
+                        AgentMark(tint = tint, modifier = modifier, size = 22.dp)
+                    }
+                }
+            }
+            FeatureTip("player_queue") {
+                AppleMusicDockButton(
+                    icon = SimpIcons.QueueMusic,
+                    active = viewState == AppleMusicView.QUEUE,
+                    activeColor = activeColor,
+                    activeContentColor = activeContentColor,
+                    onClick = {
+                        onSelectView(if (viewState == AppleMusicView.QUEUE) AppleMusicView.MAIN else AppleMusicView.QUEUE)
+                    },
                 )
             }
-            AppleMusicDockButton(
-                icon = SimpIcons.QueueMusic,
-                active = viewState == AppleMusicView.QUEUE,
-                activeColor = activeColor,
-                activeContentColor = activeContentColor,
-                onClick = {
-                    onSelectView(if (viewState == AppleMusicView.QUEUE) AppleMusicView.MAIN else AppleMusicView.QUEUE)
-                },
-            )
         }
     }
 }
@@ -942,6 +954,18 @@ private fun AppleMusicCapsuleSegment(
     width: Dp,
     highlighted: Boolean,
     onClick: () -> Unit,
+) = AppleMusicCapsuleSegment(width = width, highlighted = highlighted, onClick = onClick) { tint, modifier ->
+    // 22dp like the dock buttons either side: Material Symbols are drawn to balance at one
+    // size, so every glyph in this row takes the same one.
+    Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = modifier.size(22.dp))
+}
+
+@Composable
+private fun AppleMusicCapsuleSegment(
+    width: Dp,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    glyph: @Composable (tint: Color, modifier: Modifier) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -964,24 +988,36 @@ private fun AppleMusicCapsuleSegment(
                 .clickable(interactionSource = interactionSource, indication = LocalIndication.current, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (highlighted) Color.White else Color.White.copy(alpha = 0.85f),
-            // 22dp like the dock buttons either side: Material Symbols are drawn to balance at one
-            // size, so every glyph in this row takes the same one.
-            modifier =
-                Modifier
-                    .graphicsLayer {
-                        scaleX = glyphScale
-                        scaleY = glyphScale
-                    }.size(22.dp),
+        glyph(
+            if (highlighted) Color.White else Color.White.copy(alpha = 0.85f),
+            Modifier.graphicsLayer {
+                scaleX = glyphScale
+                scaleY = glyphScale
+            },
         )
     }
 }
 
 private val DOCK_BUTTON_SIZE = 40.dp
 private val CAPSULE_SEGMENT_WIDTH = 64.dp
+
+/** On its own so that a handover, which moves the bar on every frame, recomposes the bar and nothing beside it. */
+@Composable
+private fun AppleMusicSeekBar(
+    state: NowPlayingContentState,
+    actions: NowPlayingContentActions,
+) {
+    AppleMusicThinSlider(
+        value = state.sliderHandover.shown(state.sliderValue / 100f),
+        activeColor = AppleMusicTrackActive,
+        halo = { height ->
+            HandoverHalo(state.sliderHandover, fraction = state.sliderValue / 100f, height = height, light = state.crossfadeLight)
+        },
+        onValueChange = { actions.onSliderChange(it * 100f) },
+        onValueChangeFinished = actions.onSliderChangeFinished,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
 
 /**
  * Progress bar + times + transport — the playback half of [AppleMusicBottomCluster], shared with
@@ -999,13 +1035,7 @@ internal fun ColumnScope.AppleMusicPlaybackControls(
     // otherwise the growing slider re-measures this whole column and the artwork above
     // it visibly jumps. It also gives the bar a real 18dp touch target instead of 8.4dp.
     Box(modifier = Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.Center) {
-        AppleMusicThinSlider(
-            value = state.sliderValue / 100f,
-            activeColor = if (state.timelineState.isCrossfading) state.sliderTrackColor else AppleMusicTrackActive,
-            onValueChange = { actions.onSliderChange(it * 100f) },
-            onValueChangeFinished = actions.onSliderChangeFinished,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        AppleMusicSeekBar(state = state, actions = actions)
     }
     AppleMusicTimesRow(state = state, typography = typography, modifier = Modifier.padding(top = 8.dp))
     Spacer(modifier = Modifier.height(22.dp))
@@ -1042,7 +1072,7 @@ internal fun AppleMusicBottomCluster(
 ) {
     val localDensity = LocalDensity.current
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = topPadding)) {
-        if (getPlatform() == Platform.Android) {
+        if (getPlatform() == Platform.Android || getPlatform() == Platform.iOS) {
             AppleMusicPlaybackControls(state = state, actions = actions, typography = typography)
             Spacer(modifier = Modifier.height(18.dp))
             deviceVolumeController?.let { controller ->
@@ -1061,6 +1091,7 @@ internal fun AppleMusicBottomCluster(
             onOpenOutput = onOpenOutput,
             onOpenListenTogether = actions.onOpenListenTogether,
             onOpenComments = actions.onShowComments,
+            onOpenAgent = actions.onShowAgent.takeIf { state.hasAgent },
         )
         Spacer(modifier = Modifier.height(14.dp))
         // Crossfaded, since it changes on its own — a headset connecting renames the line under the
@@ -1092,9 +1123,16 @@ internal fun AppleMusicBottomCluster(
         Spacer(
             modifier =
                 Modifier.height(
+                    if (getPlatform() == Platform.iOS) {
+                        // iOS has no navigation bar, only the home indicator's zone: Apple Music's own
+                        // caption ends about 27pt above the edge, i.e. inset 34 minus 7. Never below
+                        // 8dp, so a device without the indicator keeps a gap and the height never goes negative.
+                        (with(localDensity) { WindowInsets.systemBars.getBottom(localDensity).toDp() } - 7.dp).coerceAtLeast(8.dp)
+                    } else {
                     // Room under the caption, above the gesture bar — the owner asked for the whole
                     // block to sit higher than the bare inset put it.
-                    with(localDensity) { WindowInsets.systemBars.getBottom(localDensity).toDp() } + 36.dp,
+                    with(localDensity) { WindowInsets.systemBars.getBottom(localDensity).toDp() } + 36.dp
+                    },
                 ),
         )
     }

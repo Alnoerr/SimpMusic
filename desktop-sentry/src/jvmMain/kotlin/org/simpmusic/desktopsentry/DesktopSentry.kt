@@ -11,9 +11,6 @@ import java.security.MessageDigest
 private const val SENTRY_APP_OPEN = "app.open"
 
 object DesktopSentry {
-    @Volatile
-    private var initialized = false
-
     fun initialize(
         dsn: String,
         versionName: String,
@@ -33,19 +30,18 @@ object DesktopSentry {
         if (installationId != null) Sentry.setUser(User().apply { id = installationId })
         Sentry.startSession()
         Sentry.startTransaction(SENTRY_APP_OPEN, SENTRY_APP_OPEN).finish()
-        initialized = true
     }
 
     fun captureException(throwable: Throwable) {
-        if (initialized) Sentry.captureException(throwable)
+        Sentry.captureException(throwable)
     }
 
     fun captureMessage(message: String) {
-        if (initialized) Sentry.withScope { Sentry.captureMessage(message) }
+        Sentry.withScope { Sentry.captureMessage(message) }
     }
 
     fun endSession() {
-        if (initialized) Sentry.endSession()
+        Sentry.endSession()
     }
 }
 

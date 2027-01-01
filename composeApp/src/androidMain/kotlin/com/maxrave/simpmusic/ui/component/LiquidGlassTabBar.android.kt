@@ -1,3 +1,25 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Portions adapted from Kyant's AndroidLiquidGlass (https://github.com/Kyant0/AndroidLiquidGlass),
+ *   Copyright Kyant, Apache License 2.0.
+ *   Their copyright stays with the original authors.
+ * Modifications Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.component
 
 import android.os.SystemClock
@@ -239,8 +261,10 @@ fun LiquidGlassTabBar(
                                 blur(
                                     // Stronger than the bar's blur so the active pill reads as a clearly
                                     // frosted surface (the previous amount was too weak / too close to the bar).
-                                    (if (l > 0f) lerp(8f.dp.toPx(), 16f.dp.toPx(), l) else lerp(8f.dp.toPx(), 2f.dp.toPx(), -l)) +
-                                        20f.dp.toPx(),
+                                    (
+                                        (if (l > 0f) lerp(8f.dp.toPx(), 16f.dp.toPx(), l) else lerp(8f.dp.toPx(), 2f.dp.toPx(), -l)) +
+                                            20f.dp.toPx()
+                                    ) * LiquidGlassLook.blurFactor,
                                 )
                                 lens(10f.dp.toPx() * progress, 14f.dp.toPx() * progress, chromaticAberration = true)
                             },
@@ -264,7 +288,9 @@ fun LiquidGlassTabBar(
                                 val lumNorm = ((luminance.value - 0.3f) / 0.5f).coerceIn(0f, 1f)
                                 val darken =
                                     if (isDark) lerp(0.22f, 0.55f, lumNorm) else lerp(0.06f, 0.14f, lumNorm)
-                                drawRect(Color.Black.copy(alpha = darken))
+                                // The pill keeps its own black veil, light theme included; drawGlassVeil follows
+                                // the Settings glass look with it like every other glass surface.
+                                drawGlassVeil(isDark, darken, Color.Black)
                             },
                         ).width(tabWidth)
                         .height(BlobHeight),

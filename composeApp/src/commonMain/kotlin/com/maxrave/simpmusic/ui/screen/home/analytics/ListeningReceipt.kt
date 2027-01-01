@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.screen.home.analytics
 
 import androidx.compose.foundation.Canvas
@@ -48,7 +67,7 @@ import com.maxrave.simpmusic.ui.component.ShareImageSheet
 import com.maxrave.simpmusic.ui.component.lyrics.ShareLyricsCardMaxWidth
 import com.maxrave.simpmusic.ui.icon.Share
 import com.maxrave.simpmusic.ui.icon.SimpIcons
-import com.maxrave.simpmusic.ui.theme.fontFamily
+import com.maxrave.simpmusic.ui.theme.poppinsFontFamily
 import com.maxrave.simpmusic.viewModel.AnalyticsUiState
 import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.Font
@@ -176,11 +195,12 @@ private fun listeningReceipt(
     val end = uiState.periodEnd
     // At the present the range's own name says it. Once the navigator has stepped back, "Last 30
     // days" would name the wrong thirty, so the receipt prints the span the navigator shows.
+    // A custom range has no name of its own, so it always prints its dates.
     val period =
-        if (uiState.periodOffset == 0 || start == null || end == null) {
-            stringResource(uiState.dayRange.labelRes())
-        } else {
+        if (start != null && end != null && (uiState.customRange != null || uiState.periodOffset != 0)) {
             formatPeriodSpan(start, end)
+        } else {
+            stringResource(uiState.dayRange.labelRes())
         }
     val printedOn = remember { now().date }
     return ListeningReceipt(
@@ -280,7 +300,7 @@ private fun ListeningReceiptPaper(
             modifier = Modifier.fillMaxWidth(),
             style =
                 TextStyle(
-                    fontFamily = fontFamily(),
+                    fontFamily = poppinsFontFamily(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 38.sp,
                     lineHeight = 40.sp,
@@ -293,7 +313,7 @@ private fun ListeningReceiptPaper(
             modifier = Modifier.fillMaxWidth().padding(top = 11.dp),
             style =
                 TextStyle(
-                    fontFamily = fontFamily(),
+                    fontFamily = poppinsFontFamily(),
                     fontSize = 14.sp,
                     lineHeight = 18.sp,
                     color = Ink,

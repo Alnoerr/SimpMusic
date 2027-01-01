@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.screen.player.content
 
 import androidx.compose.animation.AnimatedVisibility
@@ -49,10 +68,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -85,9 +103,11 @@ import com.maxrave.simpmusic.extension.LeftToRight
 import com.maxrave.simpmusic.extension.smoothScrimBrush
 import com.maxrave.simpmusic.extension.titleMarquee
 import com.maxrave.simpmusic.getPlatform
+import com.maxrave.simpmusic.ui.component.BlurredPicture
 import com.maxrave.simpmusic.ui.component.LyricText
 import com.maxrave.simpmusic.ui.component.ExplicitBadge
 import com.maxrave.simpmusic.ui.component.LiquidGlassIconButton
+import com.maxrave.simpmusic.ui.component.agent.petGround
 import com.maxrave.simpmusic.ui.component.LyricsFlowBackground
 import com.maxrave.simpmusic.ui.component.rememberAnimatedLyricsBackground
 import com.maxrave.simpmusic.ui.component.rememberHolderPainter
@@ -413,7 +433,7 @@ private fun AppleMusicMainView(
         // top band held above it, over a stretch as long as the status bar is tall: the bottom edge's
         // treatment, mirrored. Desktop has no status bar, so there the artwork keeps the panel's top.
         val statusBarHeight = with(localDensity) { WindowInsets.statusBars.getTop(localDensity).toDp() }
-        val topInset = if (meshPage && getPlatform() == Platform.Android) statusBarHeight else 0.dp
+        val topInset = if (meshPage && (getPlatform() == Platform.Android || getPlatform() == Platform.iOS)) statusBarHeight else 0.dp
         val topFade = topInset
         val shownHeight = if (showsClip) clipFrameHeight else artworkHeight
         val meshSeam = topInset + shownHeight
@@ -436,8 +456,8 @@ private fun AppleMusicMainView(
                 beyondViewportPageCount = 1,
                 userScrollEnabled = !isRepeatOne && state.artworkQueue.isNotEmpty(),
                 key = { idx ->
-                    val vid = state.artworkQueue.getOrNull(idx)?.videoId.orEmpty()
-                    "appleMusicArtwork_${vid}_$idx"
+                    val track = state.artworkQueue.getOrNull(idx)
+                    track?.rowId?.takeIf { it != 0L } ?: "appleMusicArtwork_${track?.videoId.orEmpty()}_$idx"
                 },
             ) { page ->
                 AppleMusicArtworkPage(
@@ -492,6 +512,9 @@ private fun AppleMusicMainView(
                 )
             }
         }
+
+        // Where the still cover ends, also under a taller clip: what is below that is the title's.
+        Spacer(Modifier.fillMaxWidth().height(topInset + artworkHeight).petGround())
 
         // The wash under the status bar: as dark as the sleeve's own top band is bright, 16%–65%,
         // so a dark cover is left almost untouched and a bright one still carries white icons.
@@ -792,7 +815,7 @@ internal fun BoxScope.AppleMusicArtworkBackdrop(
     // this exact url while the execute() call did not, so this uses the path already proven to
     // work rather than a second one that has to be kept working.
     var backdropUrl by remember(state.screenData.thumbnailURL) { mutableStateOf(state.screenData.thumbnailURL) }
-    // The same load's bitmap, for the animated background: the art and the palette stay one song.
+    // The same load's bitmap, for the background: the art and the palette stay one song.
     var artwork by remember(state.screenData.thumbnailURL) { mutableStateOf<ImageBitmap?>(null) }
 
     // The approved mock's page gradient is THREE stops — a clearly-tinted top, ~55%-darkened by
@@ -821,9 +844,8 @@ internal fun BoxScope.AppleMusicArtworkBackdrop(
     // The palette still needs a bitmap, and it comes off this same load. One source, so the
     // frosted art and the tint over it cannot end up belonging to different songs.
     //
-    // The heavy blur radius is safe because the whole style is gated behind Android 12 for
-    // exactly this reason (isLyricsBlurSupported), and Crop + fillMaxSize means the artwork is
-    // scaled far past its own resolution — at this blur that costs nothing visually.
+    // The AsyncImage only loads it. BlurredPicture draws it, blurred once for the song and not on
+    // every frame.
     if (!backdropUrl.isNullOrBlank()) {
         AsyncImage(
             model =
@@ -846,16 +868,18 @@ internal fun BoxScope.AppleMusicArtworkBackdrop(
                 val fallback = backdropUrl?.replace("maxresdefault", "hqdefault")
                 if (fallback != null && fallback != backdropUrl) backdropUrl = fallback
             },
-            // Still loaded while the animated background shows, for the palette and for the art itself.
-            modifier = Modifier.fillMaxSize().alpha(if (animated) 0f else 1f).blur(BACKDROP_BLUR_RADIUS, BlurredEdgeTreatment.Unbounded),
+            // Here for its bitmap alone, which feeds the palette and whichever background shows.
+            modifier = Modifier.fillMaxSize().drawWithContent {},
         )
     }
-    if (animated) {
+    if (!animated) {
+        BlurredPicture(picture = artwork, radius = BACKDROP_BLUR_RADIUS, modifier = Modifier.fillMaxSize(), blackEdges = true)
+    } else {
         // The tint below already darkens the page, so the background adds none of its own.
         LyricsFlowBackground(
             artwork = artwork,
             videoId = state.videoId,
-            positionMs = state.timelineState.current,
+            positionMs = { state.timelineState.current },
             playing = state.controllerState.isPlaying,
             dim = 0f,
         )
@@ -1359,6 +1383,7 @@ private fun BoxScope.AnimatedArtworkFrame(
                     .height(frameHeight)
                     .alpha(alpha),
         ) {
+            var stillPicture by remember(canvas.url) { mutableStateOf<ImageBitmap?>(null) }
             val stillRequest =
                 canvas.thumbUrl?.let { still ->
                     ImageRequest
@@ -1376,7 +1401,9 @@ private fun BoxScope.AnimatedArtworkFrame(
                     onSuccess = {
                         val image = it.result.image
                         if (image.width > 0 && image.height > 0) aspect = image.width.toFloat() / image.height
-                        onStill(image.toImageBitmap(), (frameWidth / aspect).coerceAtMost(heightLimit))
+                        val bitmap = image.toImageBitmap()
+                        stillPicture = bitmap
+                        onStill(bitmap, (frameWidth / aspect).coerceAtMost(heightLimit))
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1391,34 +1418,28 @@ private fun BoxScope.AnimatedArtworkFrame(
             )
             // Nothing can blur the video surface itself, so its band is the still's, blurred: at 32dp
             // it is a wash of the clip's colours, which barely move in the strip under the status bar.
-            stillRequest?.let { TopBandBlur(model = it, solidTo = topBandSolid, fadeTo = topBand) }
+            stillPicture?.let { TopBandBlur(picture = it, solidTo = topBandSolid, fadeTo = topBand) }
         }
     }
 }
 
 /**
  * The band under the status bar and the grabber, blurred: a sharp, busy sleeve there fights their
- * glyphs. A Modifier.blur copy of the picture, solid down to [solidTo] and gone by [fadeTo] — the
- * artist page's technique. Below Android 12 blur is a no-op, the copy is then pixel-identical to
- * the picture under it, and only the page's dark wash remains. Nothing when [fadeTo] is zero.
+ * glyphs. A blurred copy of the picture, solid down to [solidTo] and gone by [fadeTo] — the artist
+ * page's technique. Nothing when [fadeTo] is zero.
  */
 @Composable
 private fun TopBandBlur(
-    model: Any?,
+    picture: ImageBitmap,
     solidTo: Dp,
     fadeTo: Dp,
     modifier: Modifier = Modifier,
 ) {
     if (fadeTo <= 0.dp) return
-    AsyncImage(
-        model = model,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier =
-            modifier
-                .fillMaxSize()
-                .appleMusicFadeBetween(transparentAt = fadeTo, opaqueAt = solidTo)
-                .blur(TOP_BAND_BLUR),
+    BlurredPicture(
+        picture = picture,
+        radius = TOP_BAND_BLUR,
+        modifier = modifier.fillMaxSize().appleMusicFadeBetween(transparentAt = fadeTo, opaqueAt = solidTo),
     )
 }
 

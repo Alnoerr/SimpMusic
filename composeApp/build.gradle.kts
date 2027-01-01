@@ -59,17 +59,16 @@ kotlin {
         }
     }
 
-//    listOf(
-//        iosArm64(),
-//        iosSimulatorArm64()
-//    ).forEach { iosTarget ->
-//        iosTarget.binaries.framework {
-//            baseName = "ComposeApp"
-//            isStatic = true
-//        }
-//    }
+    // The iOS port is in progress. Opt in to compile/link diagnostics without
+    // making the unfinished Native source sets part of normal Android/Desktop builds.
+    // The framework the Xcode app links is built by :iosFramework, which exports only what Swift calls.
+    if (providers.gradleProperty("enableIos").map(String::toBoolean).getOrElse(false)) {
+        iosArm64()
+        iosSimulatorArm64()
+    }
 
     jvm()
+    applyDefaultHierarchyTemplate()
 
     sourceSets {
         dependencies {
@@ -77,9 +76,12 @@ kotlin {
             val koinBom = project.dependencies.platform(libs.koin.bom)
             implementation(composeBom)
             implementation(koinBom)
-            implementation(libs.commons.io)
         }
         androidMain.dependencies {
+            implementation(libs.commons.io)
+            // Was in commonMain; androidx ui-tooling-preview ships no iOS variant.
+            implementation(libs.ui.tooling.preview)
+            api(libs.coil.network.okhttp)
             api(project.dependencies.platform(libs.koin.bom))
             api(libs.koin.android)
             implementation(libs.koin.androidx.compose)
@@ -125,20 +127,29 @@ kotlin {
             implementation(libs.compose.material3.adaptive)
             implementation(libs.compose.material.ripple)
 
-            implementation(libs.ui.tooling.preview)
 
             // Other module
             api(projects.common)
             api(projects.domain)
+            api(projects.ktorExt)
             implementation(projects.data)
             implementation(projects.lansync)
 
             // Last.fm (gated: real scrobbler for full builds, no-op stub for FOSS builds).
             // `api` rather than `implementation` so :androidApp can hand it the credentials from
             // BuildKonfig at startup, the same way it does for Sentry.
-            api(projects.lastfm)
+            if (isFullBuild) {
+                api(projects.lastfm)
+            } else {
+                api(projects.lastfmEmpty)
+            }
             // `api` for the same reason: :androidApp hands it the Discord application id at startup.
             api(projects.discord)
+            // ListenBrainz: Settings checks a pasted token before saving it.
+            implementation(projects.listenbrainz)
+            // Libre.fm login (authorize URL, session exchange) and teal.fm account check, as for ListenBrainz.
+            implementation(projects.librefm)
+            implementation(projects.teal)
 
             // Navigation Compose
             implementation(libs.navigation.compose)
@@ -148,7 +159,7 @@ kotlin {
 
             // Coil
             api(libs.coil.compose)
-            api(libs.coil.network.okhttp)
+            api(libs.coil.network.core)
             api(libs.kmpalette.core)
             api(libs.kmpalette.network)
             implementation(libs.materialkolor)
@@ -185,16 +196,27 @@ kotlin {
             implementation(libs.liquid.glass)
             implementation(libs.liquid.glass.shape)
         }
+        findByName("iosMain")?.dependencies {
+            implementation("io.coil-kt.coil3:coil-network-ktor3:${libs.versions.coil3.get()}")
+            implementation(libs.ktor.client.darwin)
+            // Crash reporting with its own DSN (SENTRY_DSN_IOS); iOS has no FOSS build to keep it out of.
+            implementation(libs.sentry.kmp)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
         jvmMain.dependencies {
+            implementation(libs.commons.io)
+            // Was in commonMain; androidx ui-tooling-preview ships no iOS variant.
+            implementation(libs.ui.tooling.preview)
+            api(libs.coil.network.okhttp)
             // Desktop app entry (main.kt), jpackage/Conveyor
             // packaging, and tray icon live in :desktopApp per the
             // JetBrains 2026 KMP default structure. This module keeps the
             // shared JVM UI + expect/actuals and their direct dependencies.
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
+            implementation(libs.sentry.jvm)
             implementation(project(if (isFullBuild) ":desktop-sentry" else ":desktop-sentry-empty"))
             implementation(libs.native.tray)
             implementation(libs.nucleus.core.runtime)
@@ -764,7 +786,7 @@ val mpvBundleAll by tasks.registering {
  */
 val mpvNativesChecksums =
     mapOf(
-        "linux-x64" to "f2f56dc629b2b6f4a7face7361eb749b26416df4ea5fabe0cb50aaf3506745b0",
+        "linux-x64" to "26bbc41a94d9c4c5111504cdfecfeefd62b64c729d555d86744d0271de1af1bd",
         "macos-arm64" to "e527daac8f6cc196324ea6f0ce54d119d04450af9795ff2856c1891806c1d5e0",
         "macos-x64" to "95170ea54e1f637fdee148a9efd97993c305a92e233b8478d3764fbecce3eb02",
         "windows-x64" to "256f17cf402c7583b8684d5a7cf585ad1b59695469219671f4887b9d8d272a99",
@@ -861,11 +883,17 @@ buildkonfig {
                 )
                 buildConfigField(
                     STRING,
+                    "sentryDsnIos",
+                    properties.getProperty("SENTRY_DSN_IOS") ?: "",
+                )
+                buildConfigField(
+                    STRING,
                     "discordClientId",
                     properties.getProperty("DISCORD_CLIENT_ID") ?: "",
                 )
             } else {
                 buildConfigField(STRING, "sentryDsn", "")
+                buildConfigField(STRING, "sentryDsnIos", "")
                 buildConfigField(STRING, "discordClientId", "")
             }
             buildConfigField(
@@ -881,6 +909,7 @@ buildkonfig {
         } catch (e: Exception) {
             println("Failed to load secrets from local.properties: ${e.message}")
             buildConfigField(STRING, "sentryDsn", "")
+            buildConfigField(STRING, "sentryDsnIos", "")
             buildConfigField(STRING, "lastfmApiKey", "")
             buildConfigField(STRING, "lastfmSecret", "")
             // No Discord application either, so Rich Presence keeps going through kizzy.

@@ -1,5 +1,25 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.viewModel
 
+import com.maxrave.simpmusic.extension.removeIfCompat
 import androidx.lifecycle.viewModelScope
 import com.maxrave.common.Config
 import com.maxrave.common.LibraryChipType
@@ -7,6 +27,7 @@ import com.maxrave.domain.data.entities.AlbumEntity
 import com.maxrave.domain.data.entities.LocalPlaylistEntity
 import com.maxrave.domain.data.entities.PlaylistEntity
 import com.maxrave.domain.data.entities.SongEntity
+import com.maxrave.domain.data.model.aitools.AiToolChange
 import com.maxrave.domain.data.model.library.LibraryCollectionPreview
 import com.maxrave.domain.data.model.library.LibraryOverview
 import com.maxrave.domain.data.model.searchResult.playlists.PlaylistsResult
@@ -16,6 +37,7 @@ import com.maxrave.domain.data.type.PlaylistType
 import com.maxrave.domain.data.type.RecentlyType
 import com.maxrave.domain.extension.now
 import com.maxrave.domain.manager.DataStoreManager
+import com.maxrave.domain.repository.AiToolsRepository
 import com.maxrave.domain.repository.AlbumRepository
 import com.maxrave.domain.repository.AnalyticsRepository
 import com.maxrave.domain.repository.CacheRepository
@@ -27,6 +49,7 @@ import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.LocalResource
 import com.maxrave.domain.utils.Resource
 import com.maxrave.domain.utils.isRadioPlaylistId
+import com.maxrave.domain.utils.loadReplayMixSongs
 import com.maxrave.simpmusic.ui.screen.home.analytics.monthFullNameResource
 import com.maxrave.simpmusic.ui.screen.library.LibraryDynamicPlaylistType
 import com.maxrave.simpmusic.viewModel.base.BaseViewModel
@@ -70,6 +93,7 @@ class LibraryViewModel(
     private val albumRepository: AlbumRepository,
     private val podcastRepository: PodcastRepository,
     private val cacheRepository: CacheRepository,
+    private val aiToolsRepository: AiToolsRepository,
 ) : BaseViewModel() {
     private val _currentScreen: MutableStateFlow<LibraryChipType> = MutableStateFlow(LibraryChipType.YOUR_LIBRARY)
     val currentScreen: StateFlow<LibraryChipType> get() = _currentScreen.asStateFlow()
@@ -156,6 +180,22 @@ class LibraryViewModel(
     val localTrackingEnabled = dataStoreManager.localTrackingEnabled.mapLatest { it == DataStoreManager.TRUE }
 
     init {
+        // The agent works in a sheet over this page.
+        viewModelScope.launch {
+            aiToolsRepository.uses.collect { use ->
+                when (use.change) {
+                    in PLAYLIST_CHANGES -> readLocalPlaylists()
+                    AiToolChange.SAVED, AiToolChange.UNSAVED ->
+                        when (currentScreen.value) {
+                            LibraryChipType.FAVORITE_PLAYLIST -> getPlaylistFavorite()
+                            LibraryChipType.FAVORITE_PODCAST -> getFavoritePodcasts()
+                            LibraryChipType.YOUR_LIBRARY -> getRecentlyAdded()
+                            else -> Unit
+                        }
+                    else -> Unit
+                }
+            }
+        }
         viewModelScope.launch {
             val currentScreenJob =
                 launch {
@@ -214,9 +254,9 @@ class LibraryViewModel(
                     }.let {
                         temp.remove(it)
                     }
-                temp.removeIf { it is SongEntity && it.inLibrary == Config.REMOVED_SONG_DATE_TIME }
+                temp.removeIfCompat { it is SongEntity && it.inLibrary == Config.REMOVED_SONG_DATE_TIME }
                 if (dataStoreManager.loggedIn.first() == DataStoreManager.TRUE) {
-                    temp.removeIf { it is PlaylistEntity && it.id == "LM" }
+                    temp.removeIfCompat { it is PlaylistEntity && it.id == "LM" }
                     temp.add(
                         PlaylistEntity(
                             title = getString(Res.string.youtube_liked_music),
@@ -322,13 +362,13 @@ class LibraryViewModel(
 
     fun getLocalPlaylist() {
         _yourLocalPlaylist.value = LocalResource.Loading()
-        viewModelScope.launch {
-            localPlaylistRepository.getAllLocalPlaylists().collect { values ->
-//                    _listLocalPlaylist.postValue(values)
-                _yourLocalPlaylist.value = LocalResource.Success(values.reversed())
-            }
-        }
+        viewModelScope.launch { readLocalPlaylists() }
     }
+
+    private suspend fun readLocalPlaylists() =
+        localPlaylistRepository.getAllLocalPlaylists().collect { values ->
+            _yourLocalPlaylist.value = LocalResource.Success(values.reversed())
+        }
 
     fun getDownloadedPlaylist() {
         viewModelScope.launch {
@@ -447,5 +487,8 @@ class LibraryViewModel(
     companion object {
         /** How far back the Wrapped tab offers recaps, counting the current month as the first. */
         private const val MONTHS_OF_RECAP = 12
+
+        private val PLAYLIST_CHANGES =
+            setOf(AiToolChange.PLAYLIST_CREATED, AiToolChange.PLAYLIST_ADDED, AiToolChange.PLAYLIST_REMOVED, AiToolChange.PLAYLIST_RENAMED, AiToolChange.PLAYLIST_DELETED)
     }
 }

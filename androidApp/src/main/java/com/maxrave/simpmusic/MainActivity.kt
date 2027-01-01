@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic
 
 import android.Manifest
@@ -36,19 +55,21 @@ import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.handler.ToastType
 import com.maxrave.domain.repository.LibrarySyncPhoneRepository
+import com.maxrave.domain.repository.WatchRepository
 import com.maxrave.logger.Logger
 import com.maxrave.media3.di.setServiceActivitySession
-import com.maxrave.simpmusic.di.viewModelModule
 import com.maxrave.simpmusic.service.rss.RssFeedNotifyWork
 import com.maxrave.simpmusic.service.test.notification.NotifyWork
 import com.maxrave.simpmusic.utils.ComposeResUtils
 import com.maxrave.simpmusic.utils.VersionManager
 import com.maxrave.simpmusic.viewModel.SharedViewModel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.koin.android.ext.android.inject
 import org.koin.core.context.loadKoinModules
-import org.koin.core.context.unloadKoinModules
 import org.koin.dsl.module
 import org.simpmusic.crashlytics.pushPlayerError
 import pub.devrel.easypermissions.EasyPermissions
@@ -58,12 +79,19 @@ import java.util.concurrent.TimeUnit
 // Process-wide, so a recreated activity (rotation, theme change) does not count as opening the app.
 private var lastLibrarySyncAt = 0L
 
+// Process-wide. SharedViewModel now lives as long as the process, so its init counts only the
+// first activity as an app open; later ones (reopened, rotated, theme/language) are counted in
+// onCreate, as the old per-activity rebuild did. Main thread only.
+private var activityCount = 0
+
 @Suppress("DEPRECATION")
 class MainActivity : AppCompatActivity() {
+    private val isFirstActivity = ++activityCount == 1
     val viewModel: SharedViewModel by inject()
     val mediaPlayerHandler by inject<MediaPlayerHandler>()
     val dataStoreManager: DataStoreManager by inject()
     private val librarySync: LibrarySyncPhoneRepository by inject()
+    private val watch: WatchRepository by inject()
 
     private var mBound = false
     private var shouldUnbind = false
@@ -90,7 +118,15 @@ class MainActivity : AppCompatActivity() {
         startMusicService()
         // Every return to the screen asks; the pass itself runs at most once a day.
         viewModel.runSmartDownloadsIfDue()
+        viewModel.runPlaylistUpdatesIfDue()
         syncLibraryIfDue()
+        // What changed elsewhere since: another device's likes, a new day's most played songs.
+        syncWatch()
+    }
+
+    /** Sends the watch what it holds, if there is one. The same as last time costs nothing on the air. */
+    private fun syncWatch() {
+        lifecycleScope.launch { watch.sync() }
     }
 
     // ponytail: a fixed 5-minute gap between app-open rounds, since a computer that is off costs a
@@ -104,6 +140,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // And what changed here while the app was open.
+        syncWatch()
         if (shouldUnbind) {
             unbindService(serviceConnection)
         }
@@ -129,11 +167,19 @@ class MainActivity : AppCompatActivity() {
                 single<AppCompatActivity> { this@MainActivity }
             },
         )
-        // Recreate view model to fix the issue of view model not getting data from the service
-        unloadKoinModules(viewModelModule)
-        loadKoinModules(viewModelModule)
+        // viewModelModule is loaded once, by the Application. Reloading it here built a new
+        // SharedViewModel per activity while the old one's collectors kept running, so every track
+        // fetched lyrics, canvas and the AI translation once per leftover instance.
+        if (!isFirstActivity) viewModel.countAppOpen()
         VersionManager.initialize()
         checkForUpdate()
+        // The watch signs in and out with this phone, without waiting for the app to be left. The accounts of one
+        // sign-in share its cookie.
+        lifecycleScope.launch {
+            combine(dataStoreManager.loggedIn, dataStoreManager.cookie, dataStoreManager.pageId, dataStoreManager.authUser) { signedIn, cookie, page, user ->
+                listOf(signedIn, cookie, page, user)
+            }.distinctUntilChanged().drop(1).collect { watch.sync() }
+        }
         if (viewModel.recreateActivity.value || viewModel.isServiceRunning) {
             viewModel.activityRecreateDone()
         } else {
@@ -283,7 +329,6 @@ class MainActivity : AppCompatActivity() {
         if (shouldStopMusicService && shouldUnbind && isFinishing) {
             viewModel.isServiceRunning = false
         }
-        unloadKoinModules(viewModelModule)
         super.onDestroy()
         Logger.d("MainActivity", "onDestroy: ")
     }
@@ -305,6 +350,10 @@ class MainActivity : AppCompatActivity() {
                 when (type) {
                     is ToastType.ExplicitContent -> {
                         runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.EXPLICIT_CONTENT_BLOCKED) }
+                    }
+
+                    is ToastType.NotDownloaded -> {
+                        runBlocking { ComposeResUtils.getResString(ComposeResUtils.StringType.OFFLINE_ONLY_NOT_DOWNLOADED) }
                     }
 
                     is ToastType.PlayerError -> {

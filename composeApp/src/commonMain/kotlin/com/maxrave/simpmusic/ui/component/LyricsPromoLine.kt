@@ -1,3 +1,22 @@
+/*
+ * SimpMusic - https://github.com/maxrave-dev/SimpMusic
+ * Copyright (C) 2023-present maxrave-dev and contributors
+ *
+ * Licensed under the GNU General Public License v3.0 with additional terms
+ * under section 7 (see the LICENSE file). In short:
+ * - Do not use this code in closed-source or non-GPL software. Any software
+ *   that includes it and is distributed must be released, with its full
+ *   source code, under the GPL v3.
+ * - Keep this notice intact and show "Based on SimpMusic by maxrave-dev"
+ *   in the app's About or Credits screen.
+ * - Give modified versions a different name, application ID and icon, and do
+ *   not use the SimpMusic name or logo.
+ * - Do not use this code to train, fine-tune or evaluate AI models.
+ *
+ * Violations will be reported, including DMCA takedown notices to the
+ * hosting service or app store.
+ */
+
 package com.maxrave.simpmusic.ui.component
 
 import androidx.compose.foundation.background
@@ -28,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.maxrave.domain.manager.DataStoreManager.Values.TRUE
+import com.maxrave.domain.utils.Telemetry
 import com.maxrave.simpmusic.expect.openUrl
 import com.maxrave.simpmusic.expect.ui.PlatformBackdrop
 import com.maxrave.simpmusic.getPlatform
@@ -81,6 +101,8 @@ fun LyricsPromoLine(
             )
     }
     val (promo, text) = picked ?: return
+    val promoId = promo.id ?: "lyrics"
+    LaunchedEffect(promoId) { Telemetry.event("promo", "id" to promoId, "action" to "shown") }
 
     fun putAway() {
         promo.id?.let(sharedViewModel::markPromoShown)
@@ -99,6 +121,7 @@ fun LyricsPromoLine(
                         Modifier.clip(shape).background(Color.White.copy(alpha = 0.24f))
                     },
                 ).clickable {
+                    Telemetry.event("promo", "id" to promoId, "action" to "opened")
                     putAway()
                     // Always https (lyricsPromo). openUrl rather than LocalUriHandler, which throws
                     // where no browser answers.
@@ -119,7 +142,11 @@ fun LyricsPromoLine(
         Spacer(modifier = Modifier.width(6.dp))
         Icon(imageVector = SimpIcons.ArrowOutward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
         Box(
-            modifier = Modifier.size(height).clickable { putAway() },
+            modifier =
+                Modifier.size(height).clickable {
+                    Telemetry.event("promo", "id" to promoId, "action" to "closed")
+                    putAway()
+                },
             contentAlignment = Alignment.Center,
         ) {
             Icon(imageVector = SimpIcons.Close, contentDescription = "", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
