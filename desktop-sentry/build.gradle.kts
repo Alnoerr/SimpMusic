@@ -7,6 +7,7 @@ kotlin {
 
     sourceSets {
         jvmMain.dependencies {
+            implementation(projects.domain)
             implementation(libs.sentry.jvm)
         }
     }

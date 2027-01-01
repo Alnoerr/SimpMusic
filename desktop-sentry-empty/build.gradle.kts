@@ -4,4 +4,10 @@ plugins {
 
 kotlin {
     jvm()
+
+    sourceSets {
+        jvmMain.dependencies {
+            implementation(projects.domain)
+        }
+    }
 }

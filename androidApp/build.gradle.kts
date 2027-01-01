@@ -192,7 +192,6 @@ dependencies {
 sentry {
     org.set("simpmusic")
     projectName.set("android")
-    ignoredFlavors.set(setOf("foss"))
     ignoredBuildTypes.set(setOf("debug"))
     autoInstallation.enabled = false
     if (isFullBuild) {

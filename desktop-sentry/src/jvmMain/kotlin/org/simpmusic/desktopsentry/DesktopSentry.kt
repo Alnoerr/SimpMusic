@@ -1,12 +1,17 @@
 package org.simpmusic.desktopsentry
 
+import com.maxrave.domain.data.player.PlayerError
+import com.maxrave.domain.utils.Telemetry
+import com.maxrave.domain.utils.TelemetrySink
 import io.sentry.ScopeType
 import io.sentry.Sentry
 import io.sentry.SentryLevel
+import io.sentry.metrics.SentryMetricsParameters
 import io.sentry.protocol.OperatingSystem
 import io.sentry.protocol.User
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 private const val SENTRY_APP_OPEN = "app.open"
 
@@ -14,6 +19,7 @@ object DesktopSentry {
     fun initialize(
         dsn: String,
         versionName: String,
+        isDevBuild: Boolean,
     ) {
         if (dsn.isBlank()) return
 
@@ -21,15 +27,27 @@ object DesktopSentry {
         Sentry.init { options ->
             options.dsn = dsn
             options.release = "simpmusic-desktop@$versionName"
+            options.environment = if (isDevBuild) "development" else "production"
             options.setDiagnosticLevel(SentryLevel.ERROR)
             options.distinctId = installationId
             options.isSendDefaultPii = true
             options.setTracesSampler { context -> if (context.transactionContext.name == SENTRY_APP_OPEN) 1.0 else 0.0 }
+            options.metrics.setBeforeSend { metric, _ ->
+                metric.attributes?.remove("server.address")
+                metric
+            }
         }
-        Sentry.configureScope(ScopeType.GLOBAL) { it.contexts.setOperatingSystem(desktopOs()) }
+        val os = desktopOs()
+        Sentry.configureScope(ScopeType.GLOBAL) { it.contexts.setOperatingSystem(os) }
         if (installationId != null) Sentry.setUser(User().apply { id = installationId })
         Sentry.startSession()
         Sentry.startTransaction(SENTRY_APP_OPEN, SENTRY_APP_OPEN).finish()
+        Telemetry.devicePersona =
+            buildMap {
+                os.name?.let { put("os.name", it) }
+                os.version?.let { put("os.version", it) }
+            }
+        Telemetry.sink = SentryTelemetrySink
     }
 
     fun captureException(throwable: Throwable) {
@@ -38,6 +56,18 @@ object DesktopSentry {
 
     fun captureMessage(message: String) {
         Sentry.withScope { Sentry.captureMessage(message) }
+    }
+
+    fun capturePlayerError(error: PlayerError) {
+        val cause = error.cause
+        Sentry.withScope { scope ->
+            Telemetry.playerErrorTags(error).forEach { (key, value) -> scope.setTag(key, value) }
+            if (cause != null) {
+                Sentry.captureException(cause)
+            } else {
+                Sentry.captureMessage("Player Error: ${error.message}, code: ${error.errorCode}, code name: ${error.errorCodeName}")
+            }
+        }
     }
 
     fun endSession() {
@@ -69,8 +99,33 @@ private fun machineId(): String? {
                 }
             }
         }.getOrNull()
-    if (raw.isNullOrBlank()) return null
+    if (raw.isNullOrBlank()) return storedInstallationId()
     return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+private fun storedInstallationId(): String? =
+    runCatching {
+        val file = File(System.getProperty("user.home"), ".simpmusic/installation_id")
+        file.takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UUID.randomUUID().toString().also {
+                file.parentFile?.mkdirs()
+                file.writeText(it)
+            }
+    }.getOrNull()
+
+private object SentryTelemetrySink : TelemetrySink {
+    override fun count(
+        name: String,
+        attributes: Map<String, String>,
+    ) = Sentry.metrics().count(name, 1.0, null, SentryMetricsParameters.create(attributes))
+
+    override fun add(
+        name: String,
+        value: Double,
+        attributes: Map<String, String>,
+    ) = Sentry.metrics().distribution(name, value, null, SentryMetricsParameters.create(attributes))
+
+    override fun flush() = Sentry.flush(2_000)
 }
 
 private fun desktopOs(): OperatingSystem {
